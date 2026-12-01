@@ -1,10 +1,25 @@
-# Boali Radiology Workstation — v1.5.0
+# Boali Radiology Workstation — v1.5.2
 
 نسخه کامل و واقعی پلتفرم هوش مصنوعی تصویربرداری بیمارستان بوعلی — رابط ورک‌استیشن (Next.js 16) + موتورهای استنتاج واقعی (FastAPI + PyTorch/ONNX) + آرشیو PACS امن‌شده.
 
-> **English:** Full-stack release of the Boali radiology AI platform. **This version bundles EVERYTHING — the embedded Python 3.12 runtime, the Node.js 22 runtime, all 968 MB of model weights, every Python wheel (incl. torch 2.11 CPU) and a PREBUILT PRODUCTION web app (standalone `next build`). Extract and run: no Python, no Node.js, no internet, no compile step on the target machine.**
+> **English:** Full-stack release of the Boali radiology AI platform. **This version bundles EVERYTHING — the embedded Python 3.12 runtime, the Node.js 22 runtime, all 968 MB of model weights, every Python wheel (incl. torch 2.11 CPU), VTK 9.3.1 for true volume ray-casting, and a PREBUILT PRODUCTION web app (standalone `next build`). Extract and run: no Python, no Node.js, no internet, no compile step on the target machine.**
 
-## 🆕 جدید در v1.5.0 — دریافت مطالعه از PACS (تعمیرشده) + تشخیص خودکار نوع + آپدیت درون‌برنامه‌ای
+## 🆕 جدید در v1.5.2 — ماژول کامل بازسازی سه‌بعدی استخوان (موتور طلایی v3.1.0)
+
+ماژول ۳D از پایین بازنویسی شد: کل موتور طلایی نسخهٔ ۳.۱.۰ سوییت دسکتاپ بیمارستان (`boali-radiology-suite`) خط‌به‌خط به وب‌ورک‌استیشن پورت شد — همان کد کارکرده، همان کیفیت، این بار داخل مرورگر.
+
+- **موتور رندر واقعی VTK Ray-Casting (DVR):** قبلی به‌جای رندر واقعی، نمایشی ناقص بود؛ حالا رندر حجمی واقعی VTK با پالایش مخصوص استخوان انجام می‌شود (روی سیستم‌های بدون گرافیک، موتور جایگزین Marching-Cubes + Blinn-Phong خودکار فعال می‌شود و بک‌اند فعال روی هر تصویر صادقانه درج می‌گردد — هرگز ساختگی نیست).
+- **۸ پریست بالینی چند-اندام:** استخوان و تروما (ارتوپدی)، پنجهٔ پا، استخوان با بافت نرم شفاف (3D Ghosting)، جمجمه/فک/صورت، قفسه سینه و دنده، ستون فقرات و مهره‌ها، حلقه لگن و استابولوم، و آنژیوگرافی عروقی 3D MIP — هر پریست با آستانهٔ HU و پالت رنگ اختصاصی خودش.
+- **مدار کروی کامل ۳۶۰ درجه:** اسلایدر چرخش ۰ تا ۳۶۰ درجه + دکمه‌های آمادهٔ AP / Oblique / Lateral / Posterior، زاویهٔ ارتفاع (Elevation) و زوم اپتیکال — رندر مجدد واقعی در هر زاویه از دادهٔ وکسل.
+- **سینمای چرخان ۳۶۰°:** ساخت GIF چرخش کامل با یک کلیک و پخش داخل همان استودیو.
+- **MPR تعاملی واقعی:** سه صفحهٔ Axial / Coronal / Sagittal × سه ویندوز Lung / Soft / Bone با اسلایدر برش — همه از حجم واقعی DICOM، بدون هیچ تصویر تزئیبی.
+- **دانلود STL با مقیاس واقعی میلی‌متر:** مش استخوان با Marching-Cubes + صاف‌سازی Taubin + حذف میز اسکنر و فیلتر بدن — برای چاپ سه‌بعدی و برنامه‌ریزی جراحی.
+- **باندل خروجی کامل (ZIP):** ۴ نمای طلایی VR (AP/Oblique/Lateral/Posterior)، مدل STL، سینمای چرخان GIF و ۹ برش MPR با کیفیت کامل + گزارش دوزبانهٔ ساختاریافته.
+- **جداسازی هوشمند استخوان:** نمونه‌برداری مجدد LPS کانونی، حذف میز اسکنر و گچ، پالایش بدن — همان خط تولید طلایی دسکتاپ.
+- **لایهٔ وب کامل:** استودیوی ۳D جدید با تمام کنترل‌ها + کلاینت API تایپ‌شده + نقاط اتصال موتور (`/api/analyze/ct3d`، `/api/ct3d/{slice,vr,view,cine,stl,export}`).
+- runtime پورتاتبل حالا **VTK 9.3.1 + scikit-image 0.26** را هم داخل خودش دارد؛ نمونهٔ CT فانتوم به ۱۷۶ برش پیوسته ارتقا یافت.
+
+## 📜 v1.5.0 — دریافت مطالعه از PACS (تعمیرشده) + تشخیص خودکار نوع + آپدیت درون‌برنامه‌ای
 
 - **تعمیر دریافت پکیج دایکام — پورت وفادار از موتور کارکردهٔ نرم‌افزار قبلی:** مشکل «پکیج دایکام بیمار از سرور پکس دریافت نشد» رفع شد. حالا دقیقاً مثل روش دسکتاپ قدیمی: ابتدا صفحهٔ مطالعه (ShowStudy → Default → ImageViewer → Process) بازدید می‌شود (برای state سشن و HashKey واقعی)، سپس Download.aspx با **mode=1** و **Referer همان صفحهٔ مطالعه** فراخوانی می‌شود؛ پاسخ HTML که نام zip موقت را بدهد از مسیر temp گرفته می‌شود و هر تلاش با جزئیات (آدرس، حجم، نوع پاسخ) در خطا گزارش می‌شود.
 - **تشخیص خودکار نوع مطالعه از خود فایل‌های دایکام:** پارسر DICOM جدید (Implicit/Explicit VR، Little/Big Endian، JPEG encapsulated) تگ Modality و نام بیمار را مستقیم از هدر فایل‌ها می‌خواند — MG در ماژول ماموگرافی، CT در استودیوی سه‌بعدی و DX/CR در ماژول شکستگی باز می‌شود؛ رأی‌گیری اکثریت بین فایل‌ها + fallback به متادیتای صفحهٔ PACS.
@@ -40,7 +55,7 @@
 
 ## 🚀 شروع سریع در ویندوز
 
-1. فایل **`Boali-Radiology-Workstation-v1.5.0-Windows-Portable.zip`** را از همین صفحه دانلود کنید (~۱.۴ گیگابایت).
+1. فایل **`Boali-Radiology-Workstation-v1.5.2-Windows-Portable.zip`** را از همین صفحه دانلود کنید (~۱.۴ گیگابایت).
 2. آن را در یک **مسیر کوتاه** (مثلاً `C:\Boali`) extract کنید.
 3. روی **`Boali\windows\START-BOALI.bat`** دوبار کلیک کنید.
 4. مرورگر **خودکار و فقط بعد از بالا آمدن سرور** روی `http://localhost:3000` باز می‌شود — **بدون هیچ پنجرهٔ CMD** روی دسکتاپ.
