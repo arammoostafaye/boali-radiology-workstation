@@ -1137,9 +1137,9 @@ function MammoSuite({ run }: { run: EngineRunState }) {
           MAMMOGRAM
         </p>
         <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-[#1f2d3e] bg-black">
-          {run.inputPreview ? (
+          {(res && (res as any).preview_image) || run.inputPreview ? (
             <img
-              src={run.inputPreview}
+              src={(res && (res as any).preview_image) || run.inputPreview!}
               alt="Mammogram analysed by ResNet-50"
               className="max-h-[min(54vh,560px)] w-auto max-w-full object-contain"
             />

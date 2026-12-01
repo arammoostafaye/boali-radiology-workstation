@@ -505,6 +505,9 @@ def analyze(arr01: np.ndarray, meta: dict | None = None) -> dict:
     metrics = _breast_metrics(arr01, meta)
     report = _build_report(probs, metrics, meta, dt_ms)
 
+    from .common import arr_to_png_b64
+    preview_png = arr_to_png_b64(gray_u8)
+
     return {
         "engine": ENGINE_ID,
         "model_file": "mammo_resnet50.pt",
@@ -513,6 +516,7 @@ def analyze(arr01: np.ndarray, meta: dict | None = None) -> dict:
         "probabilities": probs,
         "metrics": metrics,
         "report": report,
+        "preview_image": preview_png,
         "findings": [],
         "findings_count": 0,
         "source_ref": SOURCE_REF,

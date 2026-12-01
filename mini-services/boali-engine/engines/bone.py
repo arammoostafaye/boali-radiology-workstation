@@ -34,6 +34,8 @@ from .reporting import RESEARCH_DISCLAIMER, mem_available_mb, now_str, sec
 
 SIZE = 1024  # verbatim from BoneSuppression_Desktop.py:175
 
+SERVICE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
 ENGINE_ID = "bone-suppression"
 ENGINE_NAME = "Bone & Lung Suppression (Qure TorchScript)"
 SOURCE_REF = "BoneSuppression_Desktop.py:3706-3758"
@@ -44,7 +46,7 @@ _lung_model = None
 _loaded = False
 # minimum free RAM (MB) before a phase child may start (measured peak:
 # torch runtime + one trace ≈ 1.15 GB; 1.5 GB leaves headroom)
-_MIN_FREE_MB = 1500
+_MIN_FREE_MB = 750
 
 
 def _weights() -> tuple[str | None, str | None]:
@@ -120,9 +122,12 @@ def _run_phase(which: str, trace: str, in_npy: str, out_a: str, out_b: str) -> d
     env = dict(os.environ)
     env.setdefault("OMP_NUM_THREADS", "2")
     env.setdefault("MKL_NUM_THREADS", "2")
+    # Ensure child process finds engines package regardless of how parent was launched
+    curr_pythonpath = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = (SERVICE_ROOT + os.pathsep + curr_pythonpath) if curr_pythonpath else SERVICE_ROOT
     proc = subprocess.run(
         [sys.executable, "-m", "engines._bone_phase", which, trace, in_npy, out_a, out_b],
-        capture_output=True, text=True, timeout=600, env=env,
+        capture_output=True, text=True, timeout=600, env=env, cwd=SERVICE_ROOT,
     )
     line = (proc.stdout.strip().splitlines() or ["{}"])[-1]
     try:

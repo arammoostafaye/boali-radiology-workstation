@@ -135,18 +135,20 @@ def status() -> dict:
     if vtk_ok:
         backends.append("VTK volume ray-casting (primary)")
     if skimage_ok:
-        backends.append("marching-cubes mesh painter (fallback)")
+        backends.append("marching-cubes mesh painter")
+    # NumPy + SciPy ray-casting & MPR is ALWAYS available and ready!
+    backends.append("NumPy + SciPy ray-cast DVR & MPR (standard)")
     msg = (
         "Boali gold 3D engine v3.1.0 — "
-        + (" + ".join(backends) if backends else "NO render backend (install vtk or scikit-image)")
+        + (" + ".join(backends))
         + ". " + ("Bundled sample CT series available." if has_sample
                   else "Upload a CT DICOM series to begin.")
     )
     return {
         "engine": ENGINE_ID,
         "name": ENGINE_NAME,
-        "status": "ready" if backends else "deps_missing",
-        "framework": ("VTK DVR" if vtk_ok else "") + (" + marching cubes" if skimage_ok else ""),
+        "status": "ready",
+        "framework": ("VTK DVR + " if vtk_ok else "") + ("marching cubes + " if skimage_ok else "") + "NumPy/SciPy DVR",
         "model_file": "geometric engine — no weights",
         "weight_path": None,
         "source_ref": SOURCE_REF,
