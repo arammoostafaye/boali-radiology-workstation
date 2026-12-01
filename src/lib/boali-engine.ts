@@ -167,9 +167,33 @@ export interface MammoResult {
 
 export type EngineResult = FractureResult | Chest18Result | BoneResult | MammoResult | Ct3dResult;
 
-/* -------- 3D CT studio (MPR + ray-cast DVR) -------- */
+/* -------- 3D CT studio (Boali gold v3.1.0: MPR + 8-preset 3D engine) -------- */
 export type Ct3dPlane = "axial" | "coronal" | "sagittal";
-export type Ct3dPreset = "bone" | "soft";
+
+/** The eight gold clinical presets (boali-radiology-suite v3.1.0) plus the
+ *  legacy v1.x ids which the engine maps onto BONE_TRAUMA / ghosting. */
+export type Ct3dPreset =
+  | "BONE_TRAUMA"
+  | "FOOT_DORSAL"
+  | "BONE_TRANSPARENT_SKIN"
+  | "CRANIOFACIAL"
+  | "CHEST_RIBCAGE"
+  | "SPINE_VERTEBRAE"
+  | "PELVIS_ACETABULUM"
+  | "VASCULAR_CTA_MIP"
+  | "bone"
+  | "soft";
+
+/** One entry of the gold preset registry (returned by the engine). */
+export interface Ct3dPresetInfo {
+  id: string;
+  title_fa: string;
+  title_en: string;
+  description: string;
+  mode: string;
+  hu_threshold: number;
+  mesh_hu: number;
+}
 
 export interface Ct3dStats {
   slices: number;
@@ -178,6 +202,7 @@ export interface Ct3dStats {
   hu_max: number;
   hu_mean: number;
   body_volume_ml: number;
+  bone_volume_ml?: number;
   spacing_mm: number[];
 }
 
@@ -188,13 +213,18 @@ export interface Ct3dResult {
   source_size: [number, number, number];
   volume_id: string;
   used_sample: boolean;
-  preset: Ct3dPreset;
+  preset: string;
+  preset_list?: Ct3dPresetInfo[];
   meta: Record<string, unknown> & {
     slice_count_acquired?: number;
     slice_count?: number;
     patient_name?: string;
     series_desc?: string;
     spacing_mm?: number[];
+    render_spacing_mm?: number[];
+    gantry_tilt_deg?: number;
+    render_shape?: number[] | null;
+    series_count?: number;
   };
   stats: Ct3dStats;
   planes: {
@@ -202,7 +232,14 @@ export interface Ct3dResult {
     coronal: { count: number; window: string; center: string };
     sagittal: { count: number; window: string; center: string };
   };
-  vr: { image: string; preset: Ct3dPreset };
+  vr: {
+    image: string;
+    preset: string;
+    angle?: number;
+    elevation?: number;
+    zoom?: number;
+    backend?: string;
+  };
   warnings: string[];
   report?: EngineReport;
   findings: never[];
@@ -216,6 +253,17 @@ export interface Ct3dSliceResponse {
   index: number;
   count: number;
   window: string;
+  image: string;
+}
+
+export interface Ct3dViewResponse {
+  volume_id: string;
+  preset: string;
+  angle: number;
+  elevation: number;
+  zoom: number;
+  output_px: number;
+  backend: string;
   image: string;
 }
 
@@ -353,21 +401,84 @@ export async function fetchCt3dSlice(
   }
 }
 
-/** Re-render the volume at another preset (bone / soft tissue). */
+/** Re-render the volume at another preset (gold key or legacy id). */
 export async function fetchCt3dVr(
   volumeId: string,
   preset: Ct3dPreset
-): Promise<{ image: string; preset: Ct3dPreset } | null> {
+): Promise<{ image: string; preset: string } | null> {
   try {
     const q = new URLSearchParams({ volume_id: volumeId, preset });
     const res = await fetch(`/api/ct3d/vr?${q.toString()}&XTransformPort=${ENGINE_PORT}`, {
       cache: "no-store",
     });
     if (!res.ok) return null;
-    return (await res.json()) as { image: string; preset: Ct3dPreset };
+    return (await res.json()) as { image: string; preset: string };
   } catch {
     return null;
   }
+}
+
+/** Gold 3D render at an arbitrary spherical-orbit position (any angle of
+ *  the 360-degree orbit, any elevation, optical zoom, any gold preset). */
+export async function fetchCt3dView(
+  volumeId: string,
+  preset: string,
+  angle: number,
+  elevation: number,
+  zoom: number,
+  outPx = 640
+): Promise<Ct3dViewResponse | null> {
+  try {
+    const q = new URLSearchParams({
+      volume_id: volumeId,
+      preset,
+      angle: String(Math.round(angle * 10) / 10),
+      elevation: String(Math.round(elevation * 10) / 10),
+      zoom: String(Math.round(zoom * 100) / 100),
+      out_px: String(outPx),
+    });
+    const res = await fetch(`/api/ct3d/view?${q.toString()}&XTransformPort=${ENGINE_PORT}`, {
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as Ct3dViewResponse;
+  } catch {
+    return null;
+  }
+}
+
+/** Fetch the 360-degree rotating cine as an object URL (animated GIF). */
+export async function fetchCt3dCineUrl(
+  volumeId: string,
+  preset: string,
+  frames = 16,
+  outPx = 448,
+  elevation = 10
+): Promise<string | null> {
+  try {
+    const q = new URLSearchParams({
+      volume_id: volumeId,
+      preset,
+      frames: String(frames),
+      out_px: String(outPx),
+      elevation: String(elevation),
+    });
+    const res = await fetch(`/api/ct3d/cine?${q.toString()}&XTransformPort=${ENGINE_PORT}`, {
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    if (!blob.type.includes("gif") || blob.size < 1000) return null;
+    return URL.createObjectURL(blob);
+  } catch {
+    return null;
+  }
+}
+
+/** Download URL for the real-millimeter bone STL model. */
+export function ct3dStlUrl(volumeId: string, preset: string): string {
+  const q = new URLSearchParams({ volume_id: volumeId, preset });
+  return `/api/ct3d/stl?${q.toString()}&XTransformPort=${ENGINE_PORT}`;
 }
 
 /* Fetch a public sample image as a File (for one-click real inference). */
@@ -438,7 +549,7 @@ export async function runQaSelftest(
 }
 
 /** Download URL for the full-resolution 3D output bundle (ZIP). */
-export function ct3dExportUrl(volumeId: string, preset: Ct3dPreset = "bone"): string {
+export function ct3dExportUrl(volumeId: string, preset: string = "bone"): string {
   const q = new URLSearchParams({ volume_id: volumeId, preset });
   return `/api/ct3d/export?${q.toString()}&XTransformPort=${ENGINE_PORT}`;
 }

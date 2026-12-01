@@ -122,10 +122,10 @@ if /i "%PYEXE%"=="%PYP%\python.exe" (
       "%PYEXE%" -m zipfile -e "%WHEELS%\!PIPWHL!" "%SITEPKGS%"
       if errorlevel 1 goto :failwheels
     )
-    "%PYEXE%" -m pip install --no-index --find-links "%WHEELS%" --target "%SITEPKGS%" --upgrade fastapi uvicorn python-multipart numpy opencv-python-headless Pillow pydicom scipy torch torchvision
+    "%PYEXE%" -m pip install --no-index --find-links "%WHEELS%" --target "%SITEPKGS%" --upgrade fastapi uvicorn python-multipart numpy opencv-python-headless Pillow pydicom scipy scikit-image vtk torch torchvision
     if errorlevel 1 goto :failwheels
     echo [RUNTIME] Verifying imports ^(torch, cv2, fastapi, pydicom ...^) ...
-    "%PYEXE%" -c "import torch, torchvision, cv2, fastapi, pydicom, scipy, PIL, numpy, python_multipart"
+    "%PYEXE%" -c "import torch, torchvision, cv2, fastapi, pydicom, scipy, PIL, numpy, python_multipart, skimage, vtk"
     if errorlevel 1 goto :failwheels
     echo done> "%PYP%\.site_done"
   ) else (
@@ -146,7 +146,7 @@ if /i "%PYEXE%"=="%ROOT%\.venv\Scripts\python.exe" (
       "%PYEXE%" "%ROOT%\tools\assemble_runtime.py"
       if errorlevel 1 goto :failwheels
       echo [SETUP] Installing Python dependencies OFFLINE from bundled wheels ...
-      "%PYEXE%" -m pip install --no-index --find-links "%WHEELS%" fastapi uvicorn python-multipart numpy opencv-python-headless Pillow pydicom scipy torch torchvision
+      "%PYEXE%" -m pip install --no-index --find-links "%WHEELS%" fastapi uvicorn python-multipart numpy opencv-python-headless Pillow pydicom scipy scikit-image vtk torch torchvision
       if errorlevel 1 (
         color 0E
         echo [WARN] Offline install failed - falling back to an ONLINE install.
@@ -155,7 +155,7 @@ if /i "%PYEXE%"=="%ROOT%\.venv\Scripts\python.exe" (
     )
     if "!OFFLINE!"=="0" (
       echo [SETUP] Installing Python dependencies ONLINE - about 250 MB, once ...
-      call :PIPONLINE fastapi uvicorn python-multipart numpy opencv-python-headless Pillow pydicom scipy
+      call :PIPONLINE fastapi uvicorn python-multipart numpy opencv-python-headless Pillow pydicom scipy scikit-image imageio tifffile lazy-loader packaging
       if errorlevel 1 (
         color 0C
         echo [ERROR] Base dependency install failed - check your internet connection.
@@ -167,6 +167,11 @@ if /i "%PYEXE%"=="%ROOT%\.venv\Scripts\python.exe" (
       if errorlevel 1 (
         color 0E
         echo [WARN] torch CPU install failed - AI engines will report "deps missing".
+      )
+      "%PYEXE%" -m pip install --timeout 90 --retries 4 vtk
+      if errorlevel 1 (
+        color 0E
+        echo [WARN] VTK install failed - the 3D studio falls back to the marching-cubes renderer.
       )
     )
     echo done> "%ROOT%\.venv\.boali_deps_done"

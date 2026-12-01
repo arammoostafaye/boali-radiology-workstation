@@ -12,9 +12,13 @@ Endpoints:
     POST /api/analyze/bone-suppression   -> requires torch + Qure traces
     POST /api/analyze/chest18            -> requires torch + densenet18 trace
     POST /api/analyze/mammography        -> requires torch/torchvision + resnet ckpt
-    POST /api/analyze/ct3d               -> 3D CT studio (MPR + ray-cast DVR)
+    POST /api/analyze/ct3d               -> 3D CT studio (gold v3.1.0 pipeline)
     GET  /api/ct3d/slice                 -> interactive MPR slice from cached volume
     GET  /api/ct3d/vr                    -> re-render volume at another preset
+    GET  /api/ct3d/view                  -> gold 3D render at any orbit angle
+    GET  /api/ct3d/cine                  -> 360-degree rotating cine (animated GIF)
+    GET  /api/ct3d/stl                   -> real-millimeter bone STL download
+    GET  /api/ct3d/export                -> full output bundle (ZIP)
 """
 
 from __future__ import annotations
@@ -204,7 +208,9 @@ async def analyze_ct3d(
     preset: str = Form("bone"),
 ):
     """Build a 3D volume from an uploaded CT DICOM series (or the bundled
-    sample series when `use_sample` is true) and render MPR + VR views."""
+    sample series when `use_sample` is true) with the gold v3.1.0 pipeline:
+    LPS canonical resampling, smart bone isolation and the dual-engine
+    renderer. Accepts the 8 gold preset keys or the legacy bone/soft ids."""
     st = ct3d.status()
     if st["status"] != "ready":
         raise _engine_error(st)
@@ -225,11 +231,10 @@ async def analyze_ct3d(
         use_sample = True
 
     try:
-        p = preset if preset in ("bone", "soft") else "bone"
         if use_sample and not entries:
-            result = await run_in_threadpool(ct3d.analyze, None, p)
+            result = await run_in_threadpool(ct3d.analyze, None, preset)
         else:
-            result = await run_in_threadpool(ct3d.analyze, entries, p)
+            result = await run_in_threadpool(ct3d.analyze, entries, preset)
     except ValueError as e:
         raise HTTPException(400, str(e))
     except KeyError as e:
@@ -272,11 +277,93 @@ async def ct3d_vr(
         raise HTTPException(404, str(e))
 
 
+@app.get("/api/ct3d/view")
+async def ct3d_view(
+    volume_id: str,
+    preset: str = "BONE_TRAUMA",
+    angle: float = 0.0,
+    elevation: float = 10.0,
+    zoom: float = 1.0,
+    out_px: int = 720,
+):
+    """Gold 3D render at an arbitrary spherical-orbit position (any of the
+    360 degrees, any elevation, optical zoom, any of the 8 presets)."""
+    memwatch.touch()
+    try:
+        return await run_in_threadpool(
+            ct3d.render_vr_view, volume_id, preset, angle, elevation, zoom,
+            min(int(out_px), 768),
+        )
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(500, f"3D render failed: {e}")
+
+
+@app.get("/api/ct3d/cine")
+async def ct3d_cine(
+    volume_id: str,
+    preset: str = "BONE_TRAUMA",
+    frames: int = 16,
+    out_px: int = 448,
+    elevation: float = 10.0,
+):
+    """360-degree rotating cine as an animated GIF (image/gif response)."""
+    memwatch.touch()
+    try:
+        gif = await run_in_threadpool(
+            ct3d.render_cine_gif_bytes, volume_id, preset, frames, out_px, elevation
+        )
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+    except Exception as e:
+        raise HTTPException(500, f"cine render failed: {e}")
+    from fastapi.responses import Response
+
+    return Response(
+        content=gif,
+        media_type="image/gif",
+        headers={
+            "Content-Disposition": f'inline; filename="boali-ct3d-{volume_id}-cine.gif"',
+            "Content-Length": str(len(gif)),
+        },
+    )
+
+
+@app.get("/api/ct3d/stl")
+async def ct3d_stl(
+    volume_id: str,
+    preset: str = "BONE_TRAUMA",
+):
+    """Bone surface model as binary STL (real millimetres, patient LPS
+    coordinates, outward normals) — ready for 3D printing / surgery planning."""
+    memwatch.touch()
+    try:
+        stl = await run_in_threadpool(ct3d.export_stl_bytes, volume_id, preset)
+    except KeyError as e:
+        raise HTTPException(404, str(e))
+    except Exception as e:
+        raise HTTPException(500, f"STL export failed: {e}")
+    from fastapi.responses import Response
+
+    return Response(
+        content=stl,
+        media_type="model/stl",
+        headers={
+            "Content-Disposition": f'attachment; filename="boali-bone-{volume_id}.stl"',
+            "Content-Length": str(len(stl)),
+        },
+    )
+
+
 @app.get("/api/ct3d/export")
 async def ct3d_export(volume_id: str, preset: str = "bone"):
-    """Full-resolution output bundle (ZIP): both VR presets at 768 px,
-    MPR center slices in all windows at 1024 px, axial montage,
-    volume-stats.json and a bilingual text report."""
+    """Full-resolution output bundle (ZIP): the four gold VR key views,
+    the bone STL model, a 360-degree cine GIF, MPR center slices in all
+    windows at 1024 px, axial montage, volume-stats.json and a bilingual
+    text report."""
     memwatch.touch()
     try:
         zip_bytes = await run_in_threadpool(ct3d.export_zip, volume_id, preset)
