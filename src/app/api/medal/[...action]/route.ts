@@ -38,6 +38,7 @@ import {
   fetchStudyPage,
   follow,
   getSession,
+  isStudyPageHtml,
   jfetch,
   looksLikeLoginPage,
   markLoginAttempt,
@@ -107,7 +108,6 @@ function medalLoginSucceeded(
     "viewer.aspx",
     "breportpacs",
     "cbpatient",
-    "default.aspx",
     "mpmain.aspx",
   ].some((w) => html.toLowerCase().includes(w));
 
@@ -631,14 +631,14 @@ export async function POST(
         if (!targets.includes(u)) targets.push(u);
       };
 
-      /* the working desktop engine's endpoints FIRST (ShowStudy →
-       * Default → ImageViewer), then the previous bridge candidates */
-      for (const v of [skPlus, skQuoted]) {
-        push(`${base}/MedalWeb/ShowStudy.aspx?SK=${v}`);
-        push(`${base}/MedalWeb/Default.aspx?SK=${v}`);
-        push(`${base}/MedalWeb/ImageViewer.aspx?SK=${v}`);
-      }
-
+      /* the WORKING desktop engine's (pacs_downloader.py) exact order:
+       *  1. patient-ID lookup endpoints (when the input is a national ID)
+       *  2. the pasted URL itself (with '+' re-encoded as %2B)
+       *  3. Process.aspx?SK= — the old app's study page and download
+       *     Referer — then viewer / sharepatient
+       *  4. generic ShowStudy / ImageViewer / Default probes LAST — put
+       *     first (v1.4 bug) they shadow the real study page with the
+       *     worklist (Default.aspx contains "PID"), yielding pid=null */
       if (parsed.patientId) {
         push(`${base}/MedalWeb/Process.aspx?ID=${parsed.patientId}`);
         push(`${base}/MedalWeb/viewer.aspx?ID=${parsed.patientId}&Ser=1`);
@@ -647,21 +647,29 @@ export async function POST(
         push(`${base}/?query=${parsed.patientId}`);
         push(`${base}/MedalWeb/Process.aspx?SK=${parsed.patientId}`);
       }
+      if (/^https?:\/\//i.test(raw)) {
+        const uOrig = raw.replace(/\+/g, "%2B");
+        push(uOrig);
+        push(raw);
+      }
       if (parsed.type === "sms") {
         push(`${base}/MedalWeb/Process.aspx?SK=${skPlus}`);
       }
-      for (const v of [skPlus, skQuoted, sk]) {
+      for (const v of [skPlus, skQuoted]) {
         push(`${base}/MedalWeb/Process.aspx?SK=${v}`);
         push(`${base}/MedalWeb/viewer.aspx?SK=${v}&Ser=1`);
         push(`${base}/MedalWeb/sharepatient.aspx?SK=${v}`);
       }
+      push(`${base}/MedalWeb/ShowStudy.aspx?SK=${skPlus}`);
+      push(`${base}/MedalWeb/ImageViewer.aspx?SK=${skPlus}`);
+      push(`${base}/MedalWeb/Default.aspx?SK=${skPlus}`);
 
       let html = "";
       let finalUrl = "";
       let loginRequired = false;
       let lastError: unknown = null;
 
-      for (const u of targets.slice(0, 10)) {
+      for (const u of targets.slice(0, 16)) {
         try {
           const { res, url } = await follow(s.cookies, u);
           const curHtml = await res.text();
@@ -697,7 +705,9 @@ export async function POST(
             loginRequired = loginRequired || /login\.aspx/i.test(r2.url);
             continue;
           }
-          if (/PID|Series|SendToRIS/.test(curHtml)) {
+          /* old-app acceptance: PID/Series/SendToRIS markers — but never
+           * on the worklist page (Default.aspx), see isStudyPageHtml */
+          if (isStudyPageHtml(curHtml, url)) {
             html = curHtml;
             finalUrl = url;
             break;
@@ -741,9 +751,9 @@ export async function POST(
     }
 
     /* ---------------- DICOM package download ------------------------- */
-    /* faithful port of the working desktop MedalDicomDownloader:
+    /* faithful port of the working desktop pacs_downloader.py:
      * visit the study page first (session state + real HashKey +
-     * Referer), then Download.aspx with mode="1". */
+     * Referer), then Download.aspx with the old app's mode="0". */
     if (head === "download") {
       const body = (await req.json().catch(() => ({}))) as {
         sid?: string;
@@ -761,10 +771,13 @@ export async function POST(
       let pid = (body.pid ?? "").trim().slice(0, 64);
       const studyKey = (body.studyKey ?? "").trim().slice(0, 200);
       let hashKey = (body.hashKey ?? studyKey).trim().slice(0, 200);
-      /* the working desktop engine's default mode is "1" */
-      const mode = body.mode != null ? String(body.mode).slice(0, 8) : "1";
+      /* the WORKING desktop engine's default mode is "0" */
+      const mode =
+        body.mode != null && String(body.mode).trim() !== ""
+          ? String(body.mode).slice(0, 8)
+          : "0";
       let pname = body.pname?.trim().slice(0, 120) ?? null;
-      if (!pid || !studyKey) {
+      if (!studyKey && !pid) {
         return json(
           {
             errorFa: "شناسه بیمار یا کلید مطالعه نامعتبر است.",
@@ -773,8 +786,17 @@ export async function POST(
           400
         );
       }
+      /* old-app behaviour: when the study page did not expose a PID,
+       * the study key identifies the cache folder and the PID-less
+       * download candidates are used (never a silent no-op). */
+      if (!pid) pid = studyKey;
 
-      const base = s.appBase;
+      /* ORIGIN only — the "/MedalWeb/" prefix is appended by the endpoint
+       * builders themselves. s.appBase already contains /MedalWeb, so
+       * using it here produced /MedalWeb/MedalWeb/Download.aspx → 404 on
+       * the real IIS server (the v1.4 "پکیج دایکام دریافت نشد" bug; the
+       * tolerant mock's endswith() routing had masked it). */
+      const base = s.origin;
 
       /* ---- helper: real modality straight from the DICOM headers ---- */
       const detectFromFiles = async (

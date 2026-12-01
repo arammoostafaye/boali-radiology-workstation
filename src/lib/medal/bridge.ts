@@ -844,13 +844,16 @@ export async function readFileHead(filePath: string, n = 4): Promise<Buffer> {
 
 /* ------------------------------------------------------------------ */
 /*  Study page fetch + DICOM package download — a faithful port of     */
-/*  the radiologist's WORKING desktop engine (MedalDicomDownloader):   */
+/*  the radiologist's WORKING desktop engine (pacs_downloader.py):     */
 /*                                                                    */
-/*    • visit the study page FIRST (ShowStudy → Default →              */
-/*      ImageViewer → Process) — establishes server-side study        */
-/*      state and yields the REAL HashKey                             */
-/*    • download via Download.aspx with mode="1" and the study page    */
-/*      as Referer (the old app's exact parameters)                   */
+/*    • fetch the study page in the old-app endpoint order —           */
+/*      Process.aspx?SK= FIRST (the page the old app also used as      */
+/*      the download Referer), then viewer/sharepatient, and only      */
+/*      then the generic ShowStudy/ImageViewer/Default probes          */
+/*    • download via Download.aspx with the old app's working          */
+/*      default mode="0" (BoneSuppression_Desktop.py called            */
+/*      download_study(..., mode=0)); mode="1" is kept as an           */
+/*      automatic fallback retry                                      */
 /*    • if the server answers with an HTML page naming a temp zip,     */
 /*      fetch it from /MedalWeb/temp/                                 */
 /*    • every attempt is recorded for honest diagnostics              */
@@ -861,7 +864,17 @@ export interface StudyPageResult {
   finalUrl: string;
 }
 
-/** fetch the study page — old-app endpoint order */
+/** a page counts as the study page only with the `var Studies` block, or
+ *  with study markers on a non-worklist page. Default.aspx shows the
+ *  worklist table which also contains "PID" — accepting it as a study
+ *  page yields pid=null and silently disables the download (v1.4 bug). */
+export function isStudyPageHtml(html: string, url: string): boolean {
+  if (html.includes("var Studies")) return true;
+  if (/\/default\.aspx/i.test(url)) return false;
+  return /PID|Series|SendToRIS/i.test(html);
+}
+
+/** fetch the study page — the WORKING desktop engine's endpoint order */
 export async function fetchStudyPage(
   jar: Map<string, string>,
   base: string,
@@ -869,17 +882,21 @@ export async function fetchStudyPage(
 ): Promise<StudyPageResult | null> {
   const skPlus = sk.replace(/\+/g, "%2B");
   const candidates = [
-    `${base}/MedalWeb/ShowStudy.aspx?SK=${skPlus}`,
-    `${base}/MedalWeb/Default.aspx?SK=${skPlus}`,
-    `${base}/MedalWeb/ImageViewer.aspx?SK=${skPlus}`,
     `${base}/MedalWeb/Process.aspx?SK=${skPlus}`,
+    `${base}/MedalWeb/viewer.aspx?SK=${skPlus}&Ser=1`,
+    `${base}/MedalWeb/sharepatient.aspx?SK=${skPlus}`,
+    /* tolerant last-resort probes (not in the old app — never first,
+     * they can shadow the real study page with the worklist) */
+    `${base}/MedalWeb/ShowStudy.aspx?SK=${skPlus}`,
+    `${base}/MedalWeb/ImageViewer.aspx?SK=${skPlus}`,
+    `${base}/MedalWeb/Default.aspx?SK=${skPlus}`,
   ];
   for (const u of candidates) {
     try {
       const { res, url } = await follow(jar, u, {}, 8, 20_000);
       const html = await res.text();
       if (/login\.aspx/i.test(url)) continue;
-      if (/var Studies|lblPID|Patient/i.test(html)) {
+      if (isStudyPageHtml(html, url)) {
         return { html, finalUrl: url };
       }
     } catch {
@@ -918,30 +935,52 @@ export async function downloadStudyPackage(
     zipPath: string;
   }
 ): Promise<PackageDownloadResult> {
-  const mode = opts.mode ?? "1"; /* the working desktop default */
+  const mode = opts.mode ?? "0"; /* the WORKING desktop default (mode=0) */
   const { pid, studyKey, hashKey, pageUrl, zipPath } = opts;
 
-  const cands: string[] = [];
-  const push = (u: string | null) => {
-    if (u && !cands.includes(u)) cands.push(u);
+  /* old-app candidate order: PID+mode first, then mode-only, then the
+   * bare SK — plus the PID-without-mode extras as a safety net */
+  const withMode = (m: string): string[] => {
+    const cands: string[] = [];
+    const push = (u: string | null) => {
+      if (u && !cands.includes(u)) cands.push(u);
+    };
+    if (pid) {
+      push(
+        `${base}/MedalWeb/Download.aspx?SK=${encodeURIComponent(hashKey)}&PID=${encodeURIComponent(pid)}&mode=${m}`
+      );
+      push(
+        `${base}/MedalWeb/Download.aspx?SK=${encodeURIComponent(studyKey)}&PID=${encodeURIComponent(pid)}&mode=${m}`
+      );
+    }
+    push(`${base}/MedalWeb/Download.aspx?SK=${encodeURIComponent(hashKey)}&mode=${m}`);
+    push(`${base}/MedalWeb/Download.aspx?SK=${encodeURIComponent(studyKey)}&mode=${m}`);
+    return cands;
   };
+  const modeless: string[] = [];
+  const pushBare = (u: string | null) => {
+    if (u && !modeless.includes(u)) modeless.push(u);
+  };
+  pushBare(`${base}/MedalWeb/Download.aspx?SK=${encodeURIComponent(hashKey)}`);
   if (pid) {
-    push(
-      `${base}/MedalWeb/Download.aspx?SK=${encodeURIComponent(hashKey)}&PID=${encodeURIComponent(pid)}&mode=${mode}`
-    );
-    push(
-      `${base}/MedalWeb/Download.aspx?SK=${encodeURIComponent(studyKey)}&PID=${encodeURIComponent(pid)}&mode=${mode}`
-    );
-  }
-  push(`${base}/MedalWeb/Download.aspx?SK=${encodeURIComponent(hashKey)}&mode=${mode}`);
-  push(`${base}/MedalWeb/Download.aspx?SK=${encodeURIComponent(studyKey)}&mode=${mode}`);
-  if (pid) {
-    push(
+    pushBare(
       `${base}/MedalWeb/Download.aspx?SK=${encodeURIComponent(hashKey)}&PID=${encodeURIComponent(pid)}`
     );
-    push(
+    pushBare(
       `${base}/MedalWeb/Download.aspx?SK=${encodeURIComponent(studyKey)}&PID=${encodeURIComponent(pid)}`
     );
+  }
+
+  /* try the requested (old-app) mode first, then the other known mode */
+  const modes = mode === "1" ? ["1", "0"] : ["0", "1"];
+  const cands: string[] = [];
+  for (const m of modes) {
+    for (const u of withMode(m)) {
+      if (!cands.includes(u)) cands.push(u);
+    }
+  }
+  for (const u of modeless) {
+    if (!cands.includes(u)) cands.push(u);
   }
 
   const attempts: DownloadAttempt[] = [];

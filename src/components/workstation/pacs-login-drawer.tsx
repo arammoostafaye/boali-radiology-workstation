@@ -339,9 +339,9 @@ export function PacsLoginDrawer({
     }
   }, [info, patientInput, clearBridge]);
 
-  /* full package download — mode "1" (the working desktop engine) */
+  /* full package download — mode "0" (the working desktop engine's mode) */
   const doDownload = useCallback(async () => {
-    if (!info || !study?.pid) return;
+    if (!info || !study?.studyKey) return;
     setDownloading(true);
     setError(null);
     try {
@@ -350,10 +350,10 @@ export function PacsLoginDrawer({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sid: info.sid,
-          pid: study.pid,
+          pid: study.pid ?? undefined,
           studyKey: study.studyKey,
           hashKey: study.hashKey,
-          mode: "1",
+          mode: "0",
         }),
       });
       const data = (await res.json()) as {
@@ -674,7 +674,7 @@ export function PacsLoginDrawer({
                       <button
                         type="button"
                         onClick={() => void doDownload()}
-                        disabled={downloading || !study.pid}
+                        disabled={downloading || !study}
                         className="flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-[#2dd4bf] to-[#0ea5e9] text-[11.5px] font-bold text-[#0b2430] transition-all hover:brightness-110 active:scale-[0.99] disabled:opacity-50"
                       >
                         {downloading ? (

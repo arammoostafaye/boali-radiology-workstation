@@ -889,9 +889,10 @@ function MedalConnected() {
     }
   }, [info, patientInput, clearBridge]);
 
-  /* download the full DICOM package via Download.aspx */
+  /* download the full DICOM package via Download.aspx (mode "0" —
+   * the working desktop engine's mode; the bridge retries mode "1" */
   const doDownload = useCallback(async () => {
-    if (!info || !study?.pid) return;
+    if (!info || !study?.studyKey) return;
     setDownloading(true);
     setFetchError(null);
     try {
@@ -900,11 +901,11 @@ function MedalConnected() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sid: info.sid,
-          pid: study.pid,
+          pid: study.pid ?? undefined,
           studyKey: study.studyKey,
           hashKey: study.hashKey,
           /* the working desktop engine's download mode */
-          mode: "1",
+          mode: "0",
         }),
       });
       const data = (await res.json()) as {
@@ -1288,7 +1289,7 @@ function MedalConnected() {
             <button
               type="button"
               onClick={() => void doDownload()}
-              disabled={downloading || !study.pid}
+              disabled={downloading || !study}
               className="flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-[#2dd4bf] to-[#0ea5e9] text-[11.5px] font-bold text-[#0b2430] transition-all hover:brightness-110 active:scale-[0.99] disabled:opacity-50"
             >
               {downloading ? (

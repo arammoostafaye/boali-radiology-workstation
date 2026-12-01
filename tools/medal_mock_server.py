@@ -426,8 +426,10 @@ class MedalHandler(BaseHTTPRequestHandler):
             self._redirect("/MedalWeb/Login.aspx?url=Default.aspx")
             return
 
-        # login page (case-insensitive like IIS)
-        if low.endswith("/login.aspx"):
+        # login page (case-insensitive like IIS; EXACT path — a tolerant
+        # endswith() match would also accept /MedalWeb/MedalWeb/... and
+        # mask real double-prefix bugs like the v1.4 retrieval failure)
+        if low == "/medalweb/login.aspx":
             if q.get("logout"):
                 self._redirect("/MedalWeb/Login.aspx?url=Default.aspx")
                 return
@@ -460,19 +462,13 @@ class MedalHandler(BaseHTTPRequestHandler):
             self._redirect("/MedalWeb/Login.aspx?url=Default.aspx")
             return
 
-        if low.endswith("/default.aspx"):
-            sk_raw = (q.get("SK") or q.get("sk") or [""])[0]
-            sk = unquote_plus(sk_raw)
-            for cand in (sk, sk.replace(" ", "+")):
-                if cand in STUDIES:
-                    self._send(
-                        200, study_html(cand).encode("utf-8"), "text/html; charset=utf-8"
-                    )
-                    return
+        # Default.aspx is ALWAYS the worklist portal (like the real
+        # MedalWeb) — it never renders a study page, even with ?SK=.
+        if low == "/medalweb/default.aspx":
             self._send(200, default_html().encode("utf-8"), "text/html; charset=utf-8")
             return
 
-        if low.endswith(("/process.aspx", "/showstudy.aspx", "/imageviewer.aspx")):
+        if low in ("/medalweb/process.aspx", "/medalweb/showstudy.aspx", "/medalweb/imageviewer.aspx"):
             sk_raw = (q.get("SK") or q.get("sk") or [""])[0]
             sk = unquote_plus(sk_raw)
             # tolerate unencoded '+' arriving as spaces
@@ -486,7 +482,7 @@ class MedalHandler(BaseHTTPRequestHandler):
             self._send(404, body, "text/html; charset=utf-8")
             return
 
-        if low.endswith("/download.aspx"):
+        if low == "/medalweb/download.aspx":
             sk_raw = (q.get("SK") or q.get("sk") or [""])[0]
             sk = unquote_plus(sk_raw)
             for cand in (sk, sk.replace(" ", "+")):
@@ -517,7 +513,7 @@ class MedalHandler(BaseHTTPRequestHandler):
     # -- POST (login) --------------------------------------------------------
     def do_POST(self):  # noqa: N802
         u = urlparse(self.path)
-        if not u.path.lower().endswith("/login.aspx"):
+        if u.path.lower() != "/medalweb/login.aspx":
             self._send(404, b"not found", "text/plain")
             return
 
