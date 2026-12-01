@@ -255,7 +255,7 @@ class Boali3DReconstructor:
         self.anterior_vtk = None
         self.render_dz = 0.6           # mm؛ ضخامت voxel در حجم رندر
         self.supersample = 1           # رندر استاندارد ۱× بدون افت عملکرد در سیستم کاربر
-        self.render_smooth_mm = 0.60   # هموارسازی ملایم نویز کرنل تیز (فقط برای DVR)
+        self.render_smooth_mm = 0.0   # هموارسازی ملایم نویز کرنل تیز (فقط برای DVR)
         self._last_backend = "-"
         self.last_render_error = None
         self.volume_iso = None         # آرایه سه‌بعدی با بازنمونه‌برداری ایزوتروپیک
@@ -570,29 +570,29 @@ class Boali3DReconstructor:
                 mapper.SetUseJittering(1)
 
         s = lambda hu: float(hu) + 1024.0
-        # رنگ: استخراج استخوان سینماتیک فوق‌پیشرفته مطابق رندرینگ زیمنس سوماتوم (Siemens Cinematic Rendering / Realistic Bone Texture)
+        # رنگ و شفافیت: کالیبراسیون استاندارد پکس کوثر با وضوح و تفکیک ماکزیمم مفاصل و حفرات مفصلی
+        # با تفکیک دقیق کورتکس استخوان از بافت‌های نرم و گچ خارجی (Splint & Soft Tissue Cavity Isolation)
         color_func = vtk.vtkColorTransferFunction()
         color_func.AddRGBPoint(0,           0.00, 0.00, 0.00)
-        color_func.AddRGBPoint(s(H - 120),  0.00, 0.00, 0.00)
-        color_func.AddRGBPoint(s(H - 80),   0.68, 0.50, 0.38)   # سایه ملایم کهربایی در شیارها و بافت اسفنجی
-        color_func.AddRGBPoint(s(H),        0.88, 0.78, 0.65)   # بافت ترابکولار و کورتیکال گرم
-        color_func.AddRGBPoint(s(H + 120),  0.96, 0.91, 0.82)   # استخوان کورتیکال عاجی درخشان
-        color_func.AddRGBPoint(s(H + 400),  0.99, 0.96, 0.91)   # کورتکس متراکم
-        color_func.AddRGBPoint(4095,        1.00, 0.99, 0.97)   # های‌لایت کلسیمی
+        color_func.AddRGBPoint(s(H - 40),   0.00, 0.00, 0.00)   # برش کامل بافت نرم مفاصل
+        color_func.AddRGBPoint(s(H + 20),   0.85, 0.70, 0.55)   # عاجی طبیعی استخوان ترابکولار و مفاصل
+        color_func.AddRGBPoint(s(H + 140),  0.94, 0.86, 0.76)   # کورتکس استخوان
+        color_func.AddRGBPoint(s(H + 350),  0.98, 0.94, 0.88)   # کورتکس متراکم استخوان‌های تارس و مچ
+        color_func.AddRGBPoint(4095,        1.00, 0.98, 0.95)   # های‌لایت کلسیمی با شاین طبیعی
 
         opacity_func = vtk.vtkPiecewiseFunction()
         opacity_func.AddPoint(0,            0.00)
-        opacity_func.AddPoint(s(H - 100),   0.00)
-        opacity_func.AddPoint(s(H - 40),    0.45)
-        opacity_func.AddPoint(s(H + 10),    0.92)
-        opacity_func.AddPoint(s(H + 150),   0.98)
-        opacity_func.AddPoint(4095,         1.00)
+        opacity_func.AddPoint(s(H - 40),    0.00)   # حذف کامل ماتی بین مفاصل
+        opacity_func.AddPoint(s(H + 20),    0.25)   # شفافیت تفکیک مفصل
+        opacity_func.AddPoint(s(H + 100),   0.65)   # استحکام کورتکس
+        opacity_func.AddPoint(s(H + 250),   0.90)   # تراکم استخوانی
+        opacity_func.AddPoint(4095,         0.98)
 
-        # مدولاسیون گرادیان جهت استحکام بافت یکپارچه داخلی استخوان و حذف کامل خطوط راه‌راه مقاطع
+        # مدولاسیون گرادیان جهت تیز و تیغ‌مانند شدن سطوح و فضاهای مفصلی (Joint Articular Space Sharpness)
         grad_func = vtk.vtkPiecewiseFunction()
-        grad_func.AddPoint(0,   0.85)   # ماتی پایه ۸۵٪ در شیب صفر جهت توپُر ماندن استخوان
-        grad_func.AddPoint(25,  0.95)
-        grad_func.AddPoint(60,  1.00)
+        grad_func.AddPoint(0,   0.40)   # کاهش ماتی در شیب صفر جهت پاکسازی حفره‌های مفصلی
+        grad_func.AddPoint(50,  0.65)
+        grad_func.AddPoint(150, 1.00)   # وضوح ۱۰۰٪ در مرزهای کورتیکال
 
         prop = vtk.vtkVolumeProperty()
         prop.SetColor(color_func)
@@ -601,11 +601,11 @@ class Boali3DReconstructor:
         prop.SetScalarOpacityUnitDistance(max(min(dx, dy), 0.2))
         prop.ShadeOn()
         prop.SetInterpolationTypeToLinear()
-        # تنظیمات سایه‌پردازی استخوان سینماتیک با کنتراست عمقی و برجسته‌سازی ترابکولار
-        prop.SetAmbient(0.32)
-        prop.SetDiffuse(0.74)
-        prop.SetSpecular(0.38)
-        prop.SetSpecularPower(32.0)
+        # تنظیمات سایه‌پردازی استخوان با کنتراست عمیق مفاصل
+        prop.SetAmbient(0.30)
+        prop.SetDiffuse(0.72)
+        prop.SetSpecular(0.45)
+        prop.SetSpecularPower(45.0)
 
         volume_actor = vtk.vtkVolume()
         volume_actor.SetMapper(mapper)
@@ -642,15 +642,23 @@ class Boali3DReconstructor:
         fill_light.SetPosition(focal_pt[0] + 400, focal_pt[1] - 400, focal_pt[2] + 400)
         fill_light.SetFocalPoint(*focal_pt)
         fill_light.SetColor(0.85, 0.90, 1.0)
-        fill_light.SetIntensity(0.32)
+        fill_light.SetIntensity(0.38)
         renderer.AddLight(fill_light)
+
+        # نور متمرکز بر حفره‌های مفصلی جهت عمق و تمایز استخوان‌های مجاور (Joint Accent Light)
+        joint_light = vtk.vtkLight()
+        joint_light.SetPosition(focal_pt[0] - 300, focal_pt[1] - 350, focal_pt[2] - 250)
+        joint_light.SetFocalPoint(*focal_pt)
+        joint_light.SetColor(1.0, 0.95, 0.88)
+        joint_light.SetIntensity(0.30)
+        renderer.AddLight(joint_light)
 
         # نور پس‌زمینه لبه‌ها (Rim / Edge Light) جهت تفکیک سه‌بعدی لبه‌های استخوان از پس‌زمینه تاریک
         rim_light = vtk.vtkLight()
         rim_light.SetPosition(focal_pt[0] - 450, focal_pt[1] + 500, focal_pt[2] - 300)
         rim_light.SetFocalPoint(*focal_pt)
         rim_light.SetColor(0.70, 0.85, 1.0)
-        rim_light.SetIntensity(0.28)
+        rim_light.SetIntensity(0.32)
         renderer.AddLight(rim_light)
 
         # زاویه دید ثابت ۲۲ درجه با فاصله کروی تحلیلی و مقیاس ثابت

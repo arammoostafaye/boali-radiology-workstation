@@ -588,7 +588,7 @@ export function Ct3dStudioView({
       )}
 
       <p className="text-[10px] text-[#5a6e82]">
-        Boali gold 3D engine v3.1.0 (ported from the hospital desktop suite): LPS canonical
+        Boali gold 3D engine v3.2.0 (Kowsar PACS calibrated & enhanced joint clarity): LPS canonical
         resampling, smart bone isolation with table/cast removal, 8 clinical presets, 360°
         orbit, cine and STL export. Voxel data is real — gaps render as air, never fabricated.
         Click any image for full size.
