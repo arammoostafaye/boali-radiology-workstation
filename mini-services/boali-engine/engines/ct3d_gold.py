@@ -573,13 +573,12 @@ class Boali3DReconstructor:
         # رنگ: استخراج استخوان سینماتیک فوق‌پیشرفته مطابق رندرینگ زیمنس سوماتوم (Siemens Cinematic Rendering / Realistic Bone Texture)
         color_func = vtk.vtkColorTransferFunction()
         color_func.AddRGBPoint(0,           0.00, 0.00, 0.00)
-        color_func.AddRGBPoint(s(H - 140),  0.00, 0.00, 0.00)
-        color_func.AddRGBPoint(s(H - 70),   0.38, 0.22, 0.14)   # سایه عمیق بافت مغز استخوان و فرورفتگی‌ها (Cavity Depth)
-        color_func.AddRGBPoint(s(H - 20),   0.65, 0.46, 0.32)   # ترابکول‌های اسفنجی درونی با گرمای ارگانیک
-        color_func.AddRGBPoint(s(H + 30),   0.89, 0.79, 0.66)   # لایه میانی استخوان ترابکولار
-        color_func.AddRGBPoint(s(H + 140),  0.97, 0.92, 0.84)   # کورتکس متراکم عاجی طبیعی
-        color_func.AddRGBPoint(s(H + 380),  0.99, 0.97, 0.93)   # لبه‌های متراکم کلسیمی درخشان
-        color_func.AddRGBPoint(4095,        1.00, 1.00, 0.98)   # اوج بازتاب استخوانی
+        color_func.AddRGBPoint(s(H - 120),  0.00, 0.00, 0.00)
+        color_func.AddRGBPoint(s(H - 80),   0.68, 0.50, 0.38)   # سایه ملایم کهربایی در شیارها و بافت اسفنجی
+        color_func.AddRGBPoint(s(H),        0.88, 0.78, 0.65)   # بافت ترابکولار و کورتیکال گرم
+        color_func.AddRGBPoint(s(H + 120),  0.96, 0.91, 0.82)   # استخوان کورتیکال عاجی درخشان
+        color_func.AddRGBPoint(s(H + 400),  0.99, 0.96, 0.91)   # کورتکس متراکم
+        color_func.AddRGBPoint(4095,        1.00, 0.99, 0.97)   # های‌لایت کلسیمی
 
         opacity_func = vtk.vtkPiecewiseFunction()
         opacity_func.AddPoint(0,            0.00)
@@ -745,13 +744,13 @@ class Boali3DReconstructor:
         return verts, faces
 
     def _render_mesh_painters(self, angle_deg=0.0, preset_key="BONE_TRAUMA"):
-        """رندر مش سطحی با الگوریتم Painter و سایه‌پردازی بلین-فونگ."""
+        """رندر مش سطحی با الگوریتم Painter با تفکیک کورتکس و ترابکولار بر اساس پالت کوثر."""
         preset = PRESETS.get(preset_key, PRESETS["BONE_TRAUMA"])
-        verts, faces = self._build_and_repair_mesh(preset_key, target_triangles=60000)
+        verts, faces = self._build_and_repair_mesh(preset_key, target_triangles=150000)
 
         W_scr, H_scr = self.output_size
         img = np.zeros((H_scr, W_scr, 3), dtype=np.uint8)
-        img[:, :] = (16, 18, 24)
+        img[:, :] = (12, 16, 21) # Dark luxury PACS canvas background
 
         rad_y = math.radians(angle_deg)
         rad_x = math.radians(10.0)
@@ -776,25 +775,34 @@ class Boali3DReconstructor:
         depths = np.mean(vis_tri[:, :, 2], axis=1)
         sort_idx = np.argsort(-depths)
 
+        # Dual light rig (Key + Fill) matching Kowsar PACS
         L_key = np.array([0.45, -0.65, -0.6])
         L_key /= np.linalg.norm(L_key)
-        diffuse = np.maximum(0.0, np.sum(vis_fn * -L_key, axis=1))
+        diffuse_key = np.maximum(0.0, np.sum(vis_fn * -L_key, axis=1))
 
-        col = preset.get("color_rgb", (0.97, 0.93, 0.84))
-        shade = np.clip(0.28 + 0.65 * diffuse, 0.0, 1.0)
-        tri_colors = np.stack([
-            (shade * (col[2] * 255.0)).astype(np.uint8),
-            (shade * (col[1] * 255.0)).astype(np.uint8),
-            (shade * (col[0] * 255.0)).astype(np.uint8)
-        ], axis=1)
+        L_fill = np.array([-0.5, -0.3, -0.8])
+        L_fill /= np.linalg.norm(L_fill)
+        diffuse_fill = np.maximum(0.0, np.sum(vis_fn * -L_fill, axis=1))
 
-        # مقیاس ثابت و مستقل از زاویه چرخش، بر اساس حداکثر بعد سه بعدی کل هندسه
-        max_extent = max(
-            float(np.ptp(coords[:, 0])),
-            float(np.ptp(coords[:, 1])),
-            float(np.ptp(coords[:, 2]))
-        )
-        scale = (float(W_scr) * 0.72) / (max_extent + 1e-5)
+        # Kowsar organic ivory bone tint
+        col_cortex = np.array([0.82, 0.91, 0.96]) # BGR: 209, 232, 245
+        col_marrow = np.array([0.38, 0.50, 0.68]) # BGR: 97, 127, 173
+
+        shade = np.clip(0.32 + 0.58 * diffuse_key + 0.15 * diffuse_fill, 0.0, 1.0)
+        
+        # Specular highlight (Blinn-Phong)
+        V = np.array([0.0, 0.0, -1.0])
+        H = (L_key + V) / np.linalg.norm(L_key + V)
+        specular = np.power(np.maximum(0.0, np.sum(vis_fn * -H, axis=1)), 24.0) * 0.35
+
+        tri_colors = np.zeros((len(vis_fn), 3), dtype=np.uint8)
+        for ch in range(3):
+            base_col = col_marrow[ch] + (col_cortex[ch] - col_marrow[ch]) * shade
+            ch_val = np.clip((base_col + specular) * 255.0, 0, 255).astype(np.uint8)
+            tri_colors[:, ch] = ch_val
+
+        span = max(float(np.ptp(coords_rot[:, 0])), float(np.ptp(coords_rot[:, 1])))
+        scale = (float(W_scr) * 0.78) / (span + 1e-5)
 
         screen_x = (coords_rot[:, 0] * scale + W_scr / 2.0).astype(np.int32)
         screen_y = (-coords_rot[:, 1] * scale + H_scr / 2.0).astype(np.int32)
@@ -802,30 +810,27 @@ class Boali3DReconstructor:
 
         for idx in sort_idx:
             c = (int(tri_colors[idx, 0]), int(tri_colors[idx, 1]), int(tri_colors[idx, 2]))
-            cv2.fillConvexPoly(img, tri_2d[idx], c)
+            cv2.fillConvexPoly(img, tri_2d[idx], c, lineType=cv2.LINE_AA)
 
         self._add_clinical_overlay(img, angle_deg, preset_key)
         return img
 
-    # --------------------------------------------------------------------------
-    # رابط‌های عمومی (Public API)
-    # --------------------------------------------------------------------------
     def render_shaded_view(self, angle_deg=0.0, elevation_deg=10.0, zoom=1.4, preset_key="BONE_TRAUMA"):
-        """رندر سه‌بعدی تصویر در زاویه مشخص با انتخاب هوشمند بهترین موتور در دسترس."""
-        if self.volume is None:
-            raise ValueError("هیچ حجم سی‌تی اسکن بارگذاری نشده است.")
-
-        if VTK_AVAILABLE:
-            try:
-                frame = self._render_vtk(angle_deg, elevation_deg, zoom, preset_key)
-                self._last_backend = "VTK Ray-Casting Engine"
-                return frame
-            except Exception as e:
-                self.last_render_error = repr(e)      # قبلاً بی‌صدا نادیده گرفته می‌شد
-
-        self._last_backend = "Painter fallback (low quality)"
-        return self._render_mesh_painters(angle_deg, preset_key)
-
+            """رندر سه‌بعدی تصویر در زاویه مشخص با انتخاب هوشمند بهترین موتور در دسترس."""
+            if self.volume is None:
+                raise ValueError("هیچ حجم سی‌تی اسکن بارگذاری نشده است.")
+    
+            if VTK_AVAILABLE:
+                try:
+                    frame = self._render_vtk(angle_deg, elevation_deg, zoom, preset_key)
+                    self._last_backend = "VTK Ray-Casting Engine"
+                    return frame
+                except Exception as e:
+                    self.last_render_error = repr(e)      # قبلاً بی‌صدا نادیده گرفته می‌شد
+    
+            self._last_backend = "Painter fallback (low quality)"
+            return self._render_mesh_painters(angle_deg, preset_key)
+    
     def generate_full_360_cine(self, output_dir, num_frames=24, preset_key="BONE_TRAUMA", progress_callback=None):
         """تولید یک سری پیوسته ۳۶۰ درجه از تمام زوایای چرخش و ذخیره آنها."""
         os.makedirs(output_dir, exist_ok=True)
