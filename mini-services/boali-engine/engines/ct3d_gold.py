@@ -744,76 +744,90 @@ class Boali3DReconstructor:
         return verts, faces
 
     def _render_mesh_painters(self, angle_deg=0.0, preset_key="BONE_TRAUMA"):
-        """رندر مش سطحی با الگوریتم Painter با تفکیک کورتکس و ترابکولار بر اساس پالت کوثر."""
-        preset = PRESETS.get(preset_key, PRESETS["BONE_TRAUMA"])
-        verts, faces = self._build_and_repair_mesh(preset_key, target_triangles=150000)
-
-        W_scr, H_scr = self.output_size
-        img = np.zeros((H_scr, W_scr, 3), dtype=np.uint8)
-        img[:, :] = (12, 16, 21) # Dark luxury PACS canvas background
-
-        rad_y = math.radians(angle_deg)
-        rad_x = math.radians(10.0)
-
-        Ry = np.array([[math.cos(rad_y), 0, math.sin(rad_y)], [0, 1, 0], [-math.sin(rad_y), 0, math.cos(rad_y)]])
-        Rx = np.array([[1, 0, 0], [0, math.cos(rad_x), -math.sin(rad_x)], [0, math.sin(rad_x), math.cos(rad_x)]])
-        R = Rx @ Ry
-
-        coords = np.stack([verts[:, 2], -verts[:, 0], verts[:, 1]], axis=1)
-        coords_rot = coords @ R.T
-
-        tri_verts = coords_rot[faces]
-        v0, v1, v2 = tri_verts[:, 0], tri_verts[:, 1], tri_verts[:, 2]
-        fn = np.cross(v1 - v0, v2 - v0)
-        fn /= (np.linalg.norm(fn, axis=1, keepdims=True) + 1e-8)
-
-        visible = fn[:, 2] < -0.02
-        vis_faces = faces[visible]
-        vis_fn = fn[visible]
-        vis_tri = tri_verts[visible]
-
-        depths = np.mean(vis_tri[:, :, 2], axis=1)
-        sort_idx = np.argsort(-depths)
-
-        # Dual light rig (Key + Fill) matching Kowsar PACS
-        L_key = np.array([0.45, -0.65, -0.6])
-        L_key /= np.linalg.norm(L_key)
-        diffuse_key = np.maximum(0.0, np.sum(vis_fn * -L_key, axis=1))
-
-        L_fill = np.array([-0.5, -0.3, -0.8])
-        L_fill /= np.linalg.norm(L_fill)
-        diffuse_fill = np.maximum(0.0, np.sum(vis_fn * -L_fill, axis=1))
-
-        # Kowsar organic ivory bone tint
-        col_cortex = np.array([0.82, 0.91, 0.96]) # BGR: 209, 232, 245
-        col_marrow = np.array([0.38, 0.50, 0.68]) # BGR: 97, 127, 173
-
-        shade = np.clip(0.32 + 0.58 * diffuse_key + 0.15 * diffuse_fill, 0.0, 1.0)
+        """Direct Volume Rendering (Ray-Casting DVR) با بازنمونه‌برداری ایزوتروپیک، نورپردازی دوگانه و پالت پکس کوثر."""
+        import scipy.ndimage as ndi
         
-        # Specular highlight (Blinn-Phong)
-        V = np.array([0.0, 0.0, -1.0])
-        H = (L_key + V) / np.linalg.norm(L_key + V)
-        specular = np.power(np.maximum(0.0, np.sum(vis_fn * -H, axis=1)), 24.0) * 0.35
-
-        tri_colors = np.zeros((len(vis_fn), 3), dtype=np.uint8)
-        for ch in range(3):
-            base_col = col_marrow[ch] + (col_cortex[ch] - col_marrow[ch]) * shade
-            ch_val = np.clip((base_col + specular) * 255.0, 0, 255).astype(np.uint8)
-            tri_colors[:, ch] = ch_val
-
-        span = max(float(np.ptp(coords_rot[:, 0])), float(np.ptp(coords_rot[:, 1])))
-        scale = (float(W_scr) * 0.78) / (span + 1e-5)
-
-        screen_x = (coords_rot[:, 0] * scale + W_scr / 2.0).astype(np.int32)
-        screen_y = (-coords_rot[:, 1] * scale + H_scr / 2.0).astype(np.int32)
-        tri_2d = np.stack([screen_x[vis_faces], screen_y[vis_faces]], axis=2)
-
-        for idx in sort_idx:
-            c = (int(tri_colors[idx, 0]), int(tri_colors[idx, 1]), int(tri_colors[idx, 2]))
-            cv2.fillConvexPoly(img, tri_2d[idx], c, lineType=cv2.LINE_AA)
-
-        self._add_clinical_overlay(img, angle_deg, preset_key)
-        return img
+        vol = self.volume_hu.astype(np.float32) if self.volume_hu is not None else (self.volume.astype(np.float32) / 255.0 * 3000.0 - 1000.0)
+        dz, dy, dx = self.spacing
+        
+        # Isotropic cubic resampling (target voxel size 0.65 mm for optimal memory and speed)
+        target_vox = 0.65
+        sz = max(0.8, dz / target_vox)
+        sy = dy / target_vox
+        sx = dx / target_vox
+        vol_iso = ndi.zoom(vol, (sz, sy, sx), order=1)
+        
+        # Orbital rotation
+        vol_rot = ndi.rotate(vol_iso, float(angle_deg), axes=(2, 1), reshape=False, order=1, cval=-1000.0)
+        vol_rot[vol_rot < 120.0] = -1000.0
+        
+        # Surface gradients for shading
+        gz, gy, gx = np.gradient(vol_rot)
+        norm = np.sqrt(gz**2 + gy**2 + gx**2) + 1e-5
+        nz, ny, nx = gz / norm, gy / norm, gx / norm
+        
+        # Dual light rig (Key + Fill) matching Kowsar / Slicer CT-Bone
+        lx, ly, lz = 0.45, -0.65, 0.60
+        ll = math.sqrt(lx**2 + ly**2 + lz**2)
+        lx, ly, lz = lx/ll, ly/ll, lz/ll
+        
+        fx, fy, fz = -0.5, -0.3, -0.8
+        fl = math.sqrt(fx**2 + fy**2 + fz**2)
+        fx, fy, fz = fx/fl, fy/fl, fz/fl
+        
+        diff_key = np.maximum(0.0, -(nx * lx + ny * ly + nz * lz))
+        diff_fill = np.maximum(0.0, -(nx * fx + ny * fy + nz * fz))
+        
+        # Specular highlight
+        vx, vy, vz = 0.0, -1.0, 0.0
+        hx, hy, hz = lx + vx, ly + vy, lz + vz
+        hl = math.sqrt(hx**2 + hy**2 + hz**2)
+        hx, hy, hz = hx/hl, hy/hl, hz/hl
+        specular = np.power(np.maximum(0.0, -(nx * hx + ny * hy + nz * hz)), 20.0) * 0.40
+        
+        # Opacity map based on Slicer CT-Bone
+        th_low, th_high = 140.0, 650.0
+        alpha_base = np.clip((vol_rot - th_low) / (th_high - th_low), 0.0, 1.0)
+        grad_mag_norm = np.clip(norm / 80.0, 0.0, 1.0)
+        alpha_vox = alpha_base * (0.4 + 0.6 * grad_mag_norm) * 0.65
+        alpha_vox[vol_rot < th_low] = 0.0
+        
+        # Kowsar Organic Ivory Bone Color
+        t = np.clip((vol_rot - th_low) / (th_high - th_low), 0.0, 1.0)
+        r_base = 0.82 + 0.18 * t
+        g_base = 0.68 + 0.28 * t
+        b_base = 0.48 + 0.42 * t
+        
+        illum = 0.28 + 0.60 * diff_key + 0.18 * diff_fill
+        r_col = np.clip(r_base * illum + specular, 0.0, 1.0)
+        g_col = np.clip(g_base * illum + specular, 0.0, 1.0)
+        b_col = np.clip(b_base * illum + specular, 0.0, 1.0)
+        
+        # Front-to-back ray compositing
+        nz_dim, ny_dim, nx_dim = vol_rot.shape
+        acc_r = np.zeros((nz_dim, nx_dim), dtype=np.float32)
+        acc_g = np.zeros((nz_dim, nx_dim), dtype=np.float32)
+        acc_b = np.zeros((nz_dim, nx_dim), dtype=np.float32)
+        acc_a = np.zeros((nz_dim, nx_dim), dtype=np.float32)
+        
+        for y in range(ny_dim):
+            a_s = alpha_vox[:, y, :]
+            w = a_s * (1.0 - acc_a)
+            acc_r += r_col[:, y, :] * w
+            acc_g += g_col[:, y, :] * w
+            acc_b += b_col[:, y, :] * w
+            acc_a += w
+            
+        img_out = np.zeros((nz_dim, nx_dim, 3), dtype=np.uint8)
+        img_out[:, :, 0] = np.clip(acc_b * 255.0, 0, 255).astype(np.uint8)
+        img_out[:, :, 1] = np.clip(acc_g * 255.0, 0, 255).astype(np.uint8)
+        img_out[:, :, 2] = np.clip(acc_r * 255.0, 0, 255).astype(np.uint8)
+        img_out = np.flipud(img_out)
+        
+        W_scr, H_scr = self.output_size
+        img_final = cv2.resize(img_out, (W_scr, H_scr), interpolation=cv2.INTER_LANCZOS4)
+        self._add_clinical_overlay(img_final, angle_deg, preset_key)
+        return img_final
 
     def render_shaded_view(self, angle_deg=0.0, elevation_deg=10.0, zoom=1.4, preset_key="BONE_TRAUMA"):
             """رندر سه‌بعدی تصویر در زاویه مشخص با انتخاب هوشمند بهترین موتور در دسترس."""
