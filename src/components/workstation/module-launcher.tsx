@@ -212,11 +212,12 @@ export function ModuleLauncher({ onEnterModule, onOpenPacs, onReplayIntro }: Mod
           <button
             type="button"
             onClick={() => setUpdateOpen(true)}
-            className="flex h-9 items-center gap-2 rounded-full border border-[#253548] bg-[#141e2a] px-3.5 text-[12px] font-medium text-[#a9bccd] transition-colors hover:border-[#2dd4bf]/40 hover:text-white active:scale-95"
-            aria-label="بررسی نسخه جدید — Update"
+            className="flex h-9 shrink-0 items-center gap-2 rounded-full border border-[#2dd4bf]/45 bg-[#122e2a] px-3.5 text-[12px] font-semibold text-[#5eead4] transition-colors hover:border-[#2dd4bf]/80 hover:text-white active:scale-95"
+            aria-label="بررسی نسخه جدید — به‌روزرسانی داخل برنامه"
+            title="به‌روزرسانی داخل برنامه — فقط فایل‌های تغییرکرده دانلود می‌شوند"
           >
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">بررسی نسخه جدید</span>
+            <span dir="rtl">بررسی نسخه جدید</span>
           </button>
           <button
             type="button"

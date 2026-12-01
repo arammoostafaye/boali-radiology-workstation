@@ -33,6 +33,7 @@ import {
   modalityToModule,
   moduleLabelFa,
   usePacsStudy,
+  type LauncherModuleId,
 } from "@/lib/pacs-study-store";
 
 interface PrepareResult {
@@ -411,7 +412,7 @@ export function PacsLoginDrawer({
   }, [info, study, clearBridge]);
 
   const openInModule = useCallback(
-    (_moduleId: string) => {
+    (moduleId: string) => {
       if (!handoff || !info) return;
       setPending({
         sid: info.sid,
@@ -421,6 +422,8 @@ export function PacsLoginDrawer({
         studyKey: handoff.studyKey,
         hashKey: handoff.hashKey,
         files: handoff.files,
+        /* the user's explicit choice overrides the modality routing */
+        targetModule: moduleId as LauncherModuleId,
       });
       setHandoff(null);
       onClose();

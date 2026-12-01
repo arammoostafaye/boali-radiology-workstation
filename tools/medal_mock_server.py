@@ -165,8 +165,11 @@ def prepare_studies() -> None:
 
     dx = STUDIES["yM1vWc3mvJ0="]
     dx_files = []
-    for i, png in enumerate(["cxr.png", "cxr2.png", "cxr3.png"], start=1):
-        p = os.path.join(MOCK_PNGS, png)
+    ws_pngs = os.path.join(ROOT, "public", "workstation")
+    for i, png in enumerate(
+        ["sample-cxr-1.png", "sample-cxr-2.png", "sample-cxr-1.png"], start=1
+    ):
+        p = os.path.join(ws_pngs, png) or os.path.join(MOCK_PNGS, png)
         if os.path.exists(p):
             dx_files.append((f"dx-chest-{i}.dcm", p, True))
     dx["files"] = dx_files  # (name, path, is_png_to_wrap)

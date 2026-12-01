@@ -26,6 +26,7 @@ import {
   Play,
   Plus,
   Printer,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
   Stethoscope,
@@ -50,10 +51,12 @@ import {
 } from "@/lib/boali-engine";
 import { Ct3dStudioView } from "./ct3d-studio";
 import { EngineReportView } from "./engine-report-view";
+import { ModulePacsFetch } from "./module-pacs-fetch";
+import { UpdateDialog } from "./update-dialog";
 import type { LauncherModuleId } from "./module-launcher";
 import {
   fetchPacsDicomFile,
-  modalityToModule,
+  studyTargetModule,
   type PacsPendingStudy,
 } from "@/lib/pacs-study-store";
 import { runQaSelftest, type QaSelftestResult } from "@/lib/boali-engine";
@@ -336,6 +339,11 @@ function ModuleShell({ meta, run, onBack, onSwitchModule, onOpenWorkstation, chi
   const ready = st?.status === "ready";
   const fileInput = useRef<HTMLInputElement>(null);
   const isCt = meta.engineId === "ct3d";
+  /* in-module direct PACS retrieval (user request — every module can
+   * pull a MedalWeb study straight into its own room) */
+  const [pacsFetchOpen, setPacsFetchOpen] = useState(false);
+  /* in-app update dialog — reachable from EVERY module, not just home */
+  const [updateOpen, setUpdateOpen] = useState(false);
 
   return (
     <div className="flex h-screen w-full flex-col overflow-hidden bg-[#0B121D]">
@@ -417,6 +425,19 @@ function ModuleShell({ meta, run, onBack, onSwitchModule, onOpenWorkstation, chi
 
         {/* run controls */}
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          {/* direct PACS retrieval inside every module (user request) */}
+          {meta.engineId && (
+            <button
+              type="button"
+              onClick={() => setPacsFetchOpen(true)}
+              className="flex h-8 items-center gap-1.5 rounded-xl border border-[#a78bfa]/40 bg-[#241d3a] px-3 text-[11.5px] font-semibold text-[#c4b5fd] transition-all hover:border-[#a78bfa]/80 hover:text-white active:scale-95"
+              aria-label="دریافت مستقیم از پکس — داخل همین ماژول"
+              title="لینک پکس را اینجا وارد کنید و مستقیم در همین ماژول ببینید"
+            >
+              <Database className="h-3.5 w-3.5" aria-hidden="true" />
+              <span dir="rtl">دریافت از پکس</span>
+            </button>
+          )}
           {meta.engineId && (
             <>
               <button
@@ -466,6 +487,16 @@ function ModuleShell({ meta, run, onBack, onSwitchModule, onOpenWorkstation, chi
               ))}
             </>
           )}
+          {/* in-app update — now visible in every module too */}
+          <button
+            type="button"
+            onClick={() => setUpdateOpen(true)}
+            className="flex h-8 items-center gap-1.5 rounded-xl border border-[#253548] bg-[#141e2a] px-3 text-[11.5px] font-medium text-[#a9bccd] transition-colors hover:border-[#2dd4bf]/40 hover:text-white active:scale-95"
+            aria-label="بررسی نسخه جدید — به‌روزرسانی برنامه"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span dir="rtl">بررسی نسخه جدید</span>
+          </button>
         </div>
       </header>
 
@@ -512,6 +543,16 @@ function ModuleShell({ meta, run, onBack, onSwitchModule, onOpenWorkstation, chi
           </span>
         </div>
       </footer>
+
+      {/* in-module direct PACS fetch dialog */}
+      <ModulePacsFetch
+        open={pacsFetchOpen}
+        moduleId={meta.id}
+        moduleTitle={meta.title}
+        onClose={() => setPacsFetchOpen(false)}
+      />
+      {/* in-app delta-update dialog */}
+      {updateOpen && <UpdateDialog onClose={() => setUpdateOpen(false)} />}
     </div>
   );
 }
@@ -1905,7 +1946,7 @@ function PacsStudyBar({
   onRunSeries: () => void;
 }) {
   const isCt = moduleId === "studio";
-  const isTarget = modalityToModule(study.modality) === moduleId;
+  const isTarget = studyTargetModule(study) === moduleId;
   return (
     <div
       className="shrink-0 border-b border-[#16323f] bg-[#0c1a22] px-4 py-2.5"
@@ -2013,7 +2054,8 @@ export function ModuleWorkspace({
   const { runFile, runCt3d } = run;
   useEffect(() => {
     if (!pacsStudy || pacsLoadedFor.current === pacsOpenAt) return;
-    if (modalityToModule(pacsStudy.modality) !== moduleId) return;
+    /* the user's explicit choice (targetModule) wins over modality routing */
+    if (studyTargetModule(pacsStudy) !== moduleId) return;
     if (moduleId === "report" || moduleId === "qa") return;
     pacsLoadedFor.current = pacsOpenAt;
     let cancelled = false;

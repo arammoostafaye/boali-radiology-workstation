@@ -21,7 +21,7 @@ import { ModuleWorkspace } from "./module-workspace";
 import { PacsLoginDrawer } from "./pacs-login-drawer";
 import { SplashScreen, hasSplashBeenSeen } from "./splash-screen";
 import type { EngineId, EngineResult } from "@/lib/boali-engine";
-import { modalityToModule, usePacsStudy } from "@/lib/pacs-study-store";
+import { studyTargetModule, usePacsStudy } from "@/lib/pacs-study-store";
 
 type Stage = "launcher" | "module";
 
@@ -62,7 +62,9 @@ export function Workstation() {
     if (!pacsOpenAt) return;
     const t = setTimeout(() => {
       if (!pacsPending) return;
-      setLauncherModule(modalityToModule(pacsPending.modality));
+      /* the user's explicit module choice (hand-off dialog or in-module
+       * PACS fetch) wins; otherwise route by the DICOM modality */
+      setLauncherModule(studyTargetModule(pacsPending));
       setStage("module");
     }, 0);
     return () => clearTimeout(t);

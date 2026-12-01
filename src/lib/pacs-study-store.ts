@@ -30,6 +30,11 @@ export interface PacsPendingStudy {
   studyKey: string;
   hashKey: string;
   files: PacsStudyFile[];
+  /** the module room the user explicitly chose (hand-off dialog or
+   *  the in-module "دریافت از پکس" fetch). When set it OVERRIDES the
+   *  modality-based routing — fixing the "picked Bone Suppression but
+   *  Fracture Detection opened" bug. */
+  targetModule?: LauncherModuleId | null;
   /** monotonic trigger — opening the same study again re-fires it */
   openAt: number;
 }
@@ -46,7 +51,10 @@ export const usePacsStudy = create<PacsStudyState>((set) => ({
   clear: () => set({ pending: null }),
 }));
 
-/** PACS modality → the dedicated module room for that study */
+/** PACS modality → the dedicated module room for that study.
+ *  DX / CR plain radiographs default to BONE SUPPRESSION (the chest
+ *  X-ray soft-tissue room) — the user's primary workflow — and the
+ *  hand-off dialog always lets them pick Fracture Detection instead. */
 export function modalityToModule(modality: string): LauncherModuleId {
   switch ((modality || "").toUpperCase()) {
     case "MG":
@@ -54,10 +62,16 @@ export function modalityToModule(modality: string): LauncherModuleId {
     case "CT":
     case "MR":
       return "studio";
-    /* DX / CR / XR and anything else → the radiography room */
+    /* DX / CR / XR and anything else → bone-suppression radiography room */
     default:
-      return "fracture";
+      return "bone";
   }
+}
+
+/** The module room a study should open in — the user's explicit
+ *  choice wins; otherwise fall back to the modality routing. */
+export function studyTargetModule(study: Pick<PacsPendingStudy, "targetModule" | "modality">): LauncherModuleId {
+  return study.targetModule ?? modalityToModule(study.modality);
 }
 
 export function moduleLabelFa(id: LauncherModuleId): string {
@@ -70,6 +84,12 @@ export function moduleLabelFa(id: LauncherModuleId): string {
       return "ماژول تضعیف استخوان";
     case "chest18":
       return "ماژول غربالگری ریوی";
+    case "fracture":
+      return "ماژول تشخیص شکستگی";
+    case "report":
+      return "میز گزارش هوشمند";
+    case "qa":
+      return "ماژول صحت‌سنجی";
     default:
       return "ماژول تشخیص شکستگی";
   }

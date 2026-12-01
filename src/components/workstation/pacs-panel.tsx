@@ -49,6 +49,7 @@ import {
   modalityToModule,
   moduleLabelFa,
   usePacsStudy,
+  type LauncherModuleId,
 } from "@/lib/pacs-study-store";
 import {
   analyzeEngine,
@@ -1052,13 +1053,13 @@ function MedalConnected() {
       studyKey: handoff.studyKey,
       hashKey: handoff.hashKey,
       files: handoff.files,
+      /* the user's explicit choice overrides the modality routing —
+       * fixes "picked Bone Suppression but Fracture opened" */
+      targetModule: moduleId as LauncherModuleId,
     });
     setHandoff(null);
     /* module room reads the pending study — the dedicated workspace
-       opens via the pacs-study hand-off effect in workstation.tsx.
-       (moduleId is honoured as the recommended default through the
-       modality; the user picked it here.) */
-    void moduleId;
+       opens via the pacs-study hand-off effect in workstation.tsx. */
   };
 
   return (
