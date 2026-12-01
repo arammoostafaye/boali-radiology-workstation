@@ -1,40 +1,17 @@
-"""boali_mesh (v2) — bone surface extraction from a real-HU volume.
-
-PORTED VERBATIM from the author's desktop suite (boali-radiology-suite,
-tag v3.1.0, file boali_mesh.py — Aram Mostafaei, Boali Hospital Marivan).
-This is the smart bone-isolation + marching-cubes pipeline that made the
-old 3D studio clinically usable:
-
-  * hysteresis/adaptive bone selection with connected-component analysis
-  * automatic removal of the scanner table/poles (outside the body mask)
-  * automatic removal of external plaster casts / radio-opaque dressings
-    (air-ring heuristic — keeps 100% of the cortex)
-  * cavity filling + deep-core solidification so the iso-surface does not
-    sink into trabecular porosity
-  * Marching Cubes (Lorensen & Cline) + Taubin smoothing (shrink-free)
-  * optional VTK quadric decimation when VTK is importable
-
-mode="mask" (experimental; may pull trabecular into the surface on thin
-cortices): robust for thin/low-density bone (ankle, foot, elderly):
-    hysteresis (low/high) -> remove objects outside the body (table/poles)
-    -> small closing -> fill closed cavities -> smooth surface from the
-    solid mask (iso=0.5). Trabecular porosity no longer reaches the surface.
-mode="iso" (default): direct iso-surface on HU + internal depth solidify.
-
-input: vol_hu (Z,Y,X) + spacing=(dz,dy,dx) mm | output: verts (z,y,x) mm + faces
 """
+boali_mesh.py (v2) - استخراج مش استخوان از حجم HU واقعی
 
-from __future__ import annotations
+mode="mask" (آزمایشی؛ روی قشر نازک ممکن است ترابکولار را وارد سطح کند): مقاوم برای استخوان با قشر نازک/کم‌تراکم (مچ پا، پا، سالمند)
+    hysteresis (کم/زیاد) -> حذف اجسام بیرون از بدن (تخت/میله) -> closing کوچک -> پرکردن حفره‌های بسته
+    -> سطح هموار از ماسک توپر (iso=0.5). تخلخل ترابکولار دیگر روی سطح نمی‌افتد.
+mode="iso" (پیش‌فرض): ایزوسطح مستقیم روی HU + توپرکردن عمق داخلی.
 
+ورودی: vol_hu (Z,Y,X) و spacing=(dz,dy,dx) mm   |   خروجی verts (z,y,x) mm و faces
+"""
 import numpy as np
 import scipy.ndimage as ndi
 from scipy.sparse import csr_matrix, csgraph
-
-try:
-    from skimage import measure
-    SKIMAGE_AVAILABLE = True
-except Exception:
-    SKIMAGE_AVAILABLE = False
+from skimage import measure
 
 try:
     import vtk
@@ -58,14 +35,14 @@ def _ball(spacing, r_mm):
     return ((zz * spacing[0]) ** 2 + (yy * spacing[1]) ** 2 + (xx * spacing[2]) ** 2) <= r_mm ** 2 + 1e-9
 
 
-# ------------------------------------------------------------ body cover (removes table / poles outside the limb)
+# ------------------------------------------------------------ پوشش بدن (حذف تخت/میله‌های بیرون از اندام)
 def _body_mask(vol, spacing, air=-300.0, open_mm=4.0):
     dz, dy, dx = spacing
     fz = 1 if dz >= 1.0 else 2
     fx = 3
     small = vol[::fz, ::fx, ::fx] > air
     sp = (dz * fz, dy * fx, dx * fx)
-    eroded = ndi.distance_transform_edt(small, sampling=sp) > open_mm      # morphological opening via EDT
+    eroded = ndi.distance_transform_edt(small, sampling=sp) > open_mm      # opening مورفولوژیک با EDT
     if not eroded.any():
         return None
     body = ndi.distance_transform_edt(~eroded, sampling=sp) <= open_mm
@@ -82,8 +59,6 @@ def _body_mask(vol, spacing, air=-300.0, open_mm=4.0):
 
 
 def _select_bone(vol, low, high, spacing, min_mm3=80.0, remove_bed=True, body_filter=True):
-    """Adaptive bone selection — connected components with HU peak + volume
-    gating, body-mask gating and scanner-bed / plaster-cast rejection."""
     thresh = float(low)
     mask = vol > thresh
     if not mask.any() or np.sum(mask) < 150:
@@ -126,11 +101,11 @@ def _select_bone(vol, low, high, spacing, min_mm3=80.0, remove_bed=True, body_fi
             for i, sl in enumerate(ndi.find_objects(lab), start=1):
                 if sl is None or not cand_ok[i]:
                     continue
-                # 1. remove the scanner table at the far end of the table frame
+                # 1. حذف تخت اسکنر در انتهای کادر تخت
                 if (sl[2].stop - sl[2].start) > 0.75 * X and (sl[1].stop - sl[1].start) < 0.08 * Y and sl[1].stop > 0.85 * Y:
                     cand_ok[i] = False
-                # 2. smart external plaster splint / cast removal:
-                #    an external cast touches room air along >45% of its perimeter
+                # 2. حذف هوشمند آتل گچی خارجی (Plaster Splint / Cast Removal)
+                # گچ خارجی در بیش از ۴۵٪ حاشیه محیطی‌اش در تماس با هوای اتاق (Air) است
                 elif counts[i] > 10000:
                     comp = (lab == i)
                     dil = ndi.binary_dilation(comp, iterations=2)
@@ -138,7 +113,7 @@ def _select_bone(vol, low, high, spacing, min_mm3=80.0, remove_bed=True, body_fi
                     if ring.any():
                         air_frac = np.mean(vol[ring] < -350.0)
                         if air_frac > 0.45:
-                            cand_ok[i] = False  # definite external cast — removed
+                            cand_ok[i] = False  # تشخیص قطعی آتل گچی خارجی و کسر آن
             if cand_ok.any():
                 ok = cand_ok
         except Exception:
@@ -152,7 +127,7 @@ def _select_bone(vol, low, high, spacing, min_mm3=80.0, remove_bed=True, body_fi
     return ok[lab]
 
 
-# ------------------------------------------------------------ mesh smoothing / cleanup
+# ------------------------------------------------------------ هموارسازی/تمیزکاری مش
 def _adjacency(faces, n):
     r = np.concatenate([faces[:, 0], faces[:, 1], faces[:, 2]])
     c = np.concatenate([faces[:, 1], faces[:, 2], faces[:, 0]])
@@ -193,7 +168,7 @@ def euler_characteristic(faces):
     return v - len(e) + len(faces)
 
 
-# ------------------------------------------------------------ polygon reduction (VTK)
+# ------------------------------------------------------------ کاهش پالیگان (VTK)
 def _to_vtk(verts, faces):
     pts = vtk.vtkPoints()
     pts.SetData(numpy_support.numpy_to_vtk(verts.astype(np.float32), deep=True))
@@ -233,17 +208,12 @@ def decimate(verts, faces, target_triangles, method="quadric"):
     return _from_vtk(d.GetOutput())
 
 
-# ------------------------------------------------------------ main entry
+# ------------------------------------------------------------ تابع اصلی
 def extract_bone_mesh(vol_hu, spacing, hu_threshold=300.0, target_triangles=300000,
                       mode="iso", hu_low=None, hu_high=None, close_mm=0.6, smooth_mm=0.45,
                       smooth_sigma_mm=0.30, taubin_iters=10, min_component_mm3=800.0,
                       remove_bed=True, body_filter=True, fill_cavities=True, core_erode_mm=1.5,
                       decimate_method="quadric", log=None):
-    if not SKIMAGE_AVAILABLE:
-        raise RuntimeError(
-            "scikit-image is required for marching-cubes mesh extraction "
-            "(pip install scikit-image)."
-        )
     say = log or (lambda *_: None)
     dz, dy, dx = [float(s) for s in spacing]
     vol_hu = np.asarray(vol_hu)
@@ -265,9 +235,9 @@ def extract_bone_mesh(vol_hu, spacing, hu_threshold=300.0, target_triangles=3000
 
     if mode == "mask":
         if close_mm > 0:
-            ks = ndi.binary_closing(ks, structure=_ball((dz, dy, dx), close_mm))   # closes pores / small cortex noise
+            ks = ndi.binary_closing(ks, structure=_ball((dz, dy, dx), close_mm))   # منافذ/نویز کوچک قشر را می‌بندد
         if fill_cavities:
-            ks = ndi.binary_fill_holes(ks)                                        # fully closed internal cavities
+            ks = ndi.binary_fill_holes(ks)                                        # حفره‌های کاملاً بسته‌ی داخلی
         vol = ks.astype(np.float32)
         level = 0.5
         sig = smooth_mm
@@ -306,8 +276,7 @@ def signed_volume(verts, faces):
 
 
 def to_patient_xyz(verts_zyx, faces):
-    """(z,y,x)->(x,y,z) so the model is not mirrored; winding fixed so the
-    normals point outward."""
+    """(z,y,x)->(x,y,z) تا مدل آینه‌ای نشود؛ winding طوری که normalها رو به بیرون باشند."""
     v = verts_zyx[:, ::-1].copy()
     f = faces.copy()
     if signed_volume(v, f) < 0:
@@ -316,8 +285,7 @@ def to_patient_xyz(verts_zyx, faces):
 
 
 def write_stl_xyz(path, v_xyz, faces, header=b"Boali 3D Bone Model"):
-    """Points are already in patient (x,y,z) coordinates; only the winding is
-    fixed for outward normals."""
+    """نقاط از قبل در مختصات بیمار (x,y,z) هستند؛ فقط winding را برای normal بیرونی اصلاح می‌کند."""
     v = np.asarray(v_xyz, dtype=np.float32)
     f = faces.copy()
     if signed_volume(v, f) < 0:
@@ -337,25 +305,14 @@ def write_stl_xyz(path, v_xyz, faces, header=b"Boali 3D Bone Model"):
 
 def write_stl(path, verts_zyx, faces, header=b"Boali 3D Bone Model"):
     v, f = to_patient_xyz(verts_zyx, faces)
-    return write_stl_xyz(path, v, f, header)
-
-
-def stl_bytes_xyz(v_xyz, faces, header=b"Boali 3D Bone Model"):
-    """In-memory STL variant (web service): returns the binary STL bytes."""
-    import io
-
-    v = np.asarray(v_xyz, dtype=np.float32)
-    f = faces.copy()
-    if signed_volume(v, f) < 0:
-        f = f[:, ::-1].copy()
     v0, v1, v2 = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
     nrm = np.cross(v1 - v0, v2 - v0)
     nrm /= (np.linalg.norm(nrm, axis=1, keepdims=True) + 1e-12)
     rec = np.zeros(len(f), dtype=[("n", "<f4", 3), ("a", "<f4", 3), ("b", "<f4", 3),
                                   ("c", "<f4", 3), ("attr", "<u2")])
     rec["n"], rec["a"], rec["b"], rec["c"] = nrm, v0, v1, v2
-    bio = io.BytesIO()
-    bio.write(header.ljust(80, b" ")[:80])
-    bio.write(np.uint32(len(f)).tobytes())
-    bio.write(rec.tobytes())
-    return bio.getvalue()
+    with open(path, "wb") as fh:
+        fh.write(header.ljust(80, b" ")[:80])
+        fh.write(np.uint32(len(f)).tobytes())
+        fh.write(rec.tobytes())
+    return path

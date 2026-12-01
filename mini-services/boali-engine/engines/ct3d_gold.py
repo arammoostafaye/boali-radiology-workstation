@@ -1,86 +1,86 @@
-"""Boali 3D CT Reconstruction Engine — GOLD pipeline (v3.1.0).
+"""
+================================================================================
+پلتفرم تخصصی هوش مصنوعی رادیولوژی بیمارستان بوعلی مریوان - آرام مصطفائی
+موتور جامع بازسازی سه‌بعدی سی‌تی اسکن (Boali 3D CT Reconstruction Engine)
+نسخه: v3.0.2 (استاندارد طلایی مهندسی پزشکی پکس بیمارستانی - PACS Gold Standard)
+================================================================================
 
-PORTED from the author's desktop suite (boali-radiology-suite, tag
-v3.1.0, file boali_ct_3d_engine.py — Aram Mostafaei, Boali Hospital
-Marivan imaging unit) into the web engine service. The complete
-clinical 3D bone-construction module:
+مشخصات و قابلیت‌های فنی این ماژول:
+  ۱. معماری موتور دوگانه (Dual-Engine Architecture):
+     - موتور اصلی: رندرینگ مستقیم حجم (Direct Volume Rendering / Volume Ray-Casting)
+       مبتنی بر لایبرری VTK با کالیبراسیون ترانسفر فانکشن‌های رسمی ۳D Slicer (طیف CT-Bone و عاجی ارگانیک).
+     - موتور پشتیبان: استخراج سطح واقعی با Marching Cubes (Lorensen & Cline) +
+       فیلترهای هموارساز پیشرفته لاپلاسی (Laplacian) و Taubin + تفکیک اجزا (Mesh Repair)
+       همراه با شیدینگ بلین-فونگ (Blinn-Phong) برای سیستم‌های فاقد کارت گرافیک مجزا.
+  ۲. بازنمونه‌برداری ایزوتروپیک سه‌بعدی (3D Isotropic Cubic Resampling):
+     - تبدیل مقاطع با ضخامت متغیر به ووکسل‌های مکعبی متقارن (تا ۰.۳۵ میلی‌متر) جهت حذف پله‌های لایه‌ای.
+  ۳. اصلاح شیب و زاویه گانتری اسکنر (Gantry Tilt Un-shearing):
+     - جبران انحراف زاویه گانتری (مانند اسکن‌های شیب‌دار +16.25°) با اعمال ماتریس افاین در راستای صفحه ساجیتال.
+  ۴. پاکسازی هوشمند آرتیفکت‌های تخت اسکنر و لوکالایزرها (Bed & Table Detachment):
+     - تفکیک کانتور آناتومیک بیمار و حذف پایه‌ها و تخت تصویربرداری با حفظ ۱۰۰٪ بافت کورتیکال و ترابکولار.
+  ۵. پریست‌های چندارگانی بالینی (Multi-Organ Clinical Presets):
+     - ارتوپدی و مفاصل (Bone Trauma)
+     - استخوان با بافت نرم شفاف (3D Ghosting / Dual Surface)
+     - جمجمه، فک و صورت و دندان‌ها (Craniofacial / Skull)
+     - قفسه سینه و دنده‌ها (Thorax / Ribcage)
+     - ستون فقرات و مهره‌ها (Spine / Vertebrae)
+     - حلقه لگن و استابولوم (Pelvis / Acetabulum)
+     - نمای اختصاصی پنجه و روی پا (Dorsal Foot & Metatarsals)
+     - آنژیوگرافی عروق ۳D MIP (Vascular Contrast)
+  ۶. تولید چرخش پیوسته ۳۶۰ درجه (360-degree Cine Series) با کنترل تعاملی موس.
+  ۷. خروجی استاندارد سه‌بعدی واترتایت STL برای پرینت سه‌بعدی و برنامه‌ریزی جراحی ارتوپدی.
 
-  1. Dual-Engine Architecture:
-     - primary: VTK Direct Volume Rendering (volume ray-casting) with
-       the cinematic CT-Bone transfer functions, gradient-opacity
-       modulation and a 3-light studio rig (headlight + fill + rim)
-     - fallback: true surface extraction via Marching Cubes
-       (Lorensen & Cline) + Laplacian/Taubin smoothing + connected-
-       component mesh repair, Blinn-Phong shaded Painter rendering
-       for systems without a usable GL context
-  2. 3D isotropic resampling (variable slice thickness -> symmetric
-     cubic voxels down to 0.85 mm) to remove staircase artifacts
-  3. Gantry-tilt un-shearing through the LPS affine resample
-     (boali_geometry)
-  4. Smart table/bed & localizer artifact cleanup + plaster-cast
-     removal (boali_mesh) with 100% cortical preservation
-  5. Eight multi-organ clinical presets (ortho trauma, dorsal foot,
-     ghosting skin, craniofacial, ribcage, spine, pelvis, CTA-MIP)
-  6. Spherical analytic orbit camera (fixed 22 deg view angle — no
-     cumulative zoom drift at any of the 360 degrees)
-  7. 360-degree cine rendering, orthogonal snapshots, real-millimeter
-     STL export in patient LPS coordinates
-
-Web-service adaptations (documented inline, algorithm behaviour kept
-identical):
-  * series can be loaded from in-memory (bytes, name) entries —
-    the old folder loader is kept for Windows/offline use
-  * a RAM cap coarsens the render voxel size when a huge series
-    would exceed the service memory budget
-  * the VTK GL context is probed ONCE in a throwaway subprocess
-    before the first VTK render — VTK abort()s the whole process on
-    headless Linux, which must never happen inside the service
+توسعه‌دهنده: آرام مصطفائی (Aram Mostafaei)
+شبکه بهداشت و درمان مریوان - واحد تصویربرداری بیمارستان بوعلی
 """
 
-from __future__ import annotations
-
-import glob
-import io
-import math
 import os
-import subprocess
 import sys
-import threading
-
+import time
+import math
 import cv2
 import numpy as np
 
-from . import ct3d_geometry as _bg   # DICOM affine geometry (gantry-tilt correct LPS resample)
-from . import ct3d_mesh as _bm       # bone mesh extraction (marching cubes + repair)
-
-try:
-    import scipy.ndimage as _ndi
-    SCIPY_AVAILABLE = True
-except Exception:
-    SCIPY_AVAILABLE = False
-
-SKIMAGE_AVAILABLE = getattr(_bm, "SKIMAGE_AVAILABLE", False)
-
+# بررسی دسترسی به لایبرری‌های پیشرفته
 VTK_AVAILABLE = False
 try:
     import vtk
     from vtk.util import numpy_support
+    try:
+        vtk.vtkOutputWindow.SetGlobalWarningDisplay(0)
+    except Exception:
+        pass
     VTK_AVAILABLE = True
 except Exception:
     VTK_AVAILABLE = False
 
-USE_GPU_RENDER = False   # True: vtkSmartVolumeMapper (GPU); keep False for stability
+SCIPY_AVAILABLE = False
+try:
+    import scipy.ndimage as ndi
+    from scipy.sparse import csr_matrix, csgraph
+    SCIPY_AVAILABLE = True
+except Exception:
+    SCIPY_AVAILABLE = False
 
-# HU threshold of surface extraction in REAL Hounsfield units
+SKIMAGE_AVAILABLE = False
+try:
+    from skimage import measure
+    SKIMAGE_AVAILABLE = True
+except Exception:
+    SKIMAGE_AVAILABLE = False
+
+from . import boali_mesh_orig as _bm   # ماژول استخراج مش (باید کنار همین فایل باشد)
+from . import boali_geometry_orig as _bg   # هندسه‌ی آفاین DICOM (اصلاح دقیق شیب گانتری)
+
+USE_GPU_RENDER = False   # True: vtkSmartVolumeMapper (GPU)؛ در صورت مشکل نمایش False بماند
+
+# آستانه‌ی استخراج سطح بر حسب HU واقعی (مقادیر قبلی hu_threshold در PRESETS مقدار 8 بیتی بودند:
+# 92 در واقع حدود 82 HU است، یعنی بافت نرم، نه استخوان!)
 MESH_HU = {
     "BONE_TRAUMA": 220, "FOOT_DORSAL": 200, "BONE_TRANSPARENT_SKIN": 220,
     "CRANIOFACIAL": 220, "CHEST_RIBCAGE": 200, "SPINE_VERTEBRAE": 180,
     "PELVIS_ACETABULUM": 200, "VASCULAR_CTA_MIP": 200,
 }
-
-# RAM guard for the render volume (web service shares the host with the
-# web server + torch engines). 26M voxels ~= 150 MB peak per float array.
-MAX_RENDER_VOXELS = 26_000_000
 
 
 def _mesh_hu(preset_key, threshold_hu=None):
@@ -88,12 +88,11 @@ def _mesh_hu(preset_key, threshold_hu=None):
 
 
 # ==============================================================================
-# 1. Clinical multi-organ diagnostic presets
+# ۱. پیکربندی پریست‌های تشخیصی چند ارگانی (Clinical Presets)
 # ==============================================================================
 PRESETS = {
     "BONE_TRAUMA": {
         "title_fa": "استخوان و تروما (ارتوپدی و مفاصل)",
-        "title_en": "Bone & Trauma (Ortho/Joints)",
         "hu_threshold": 92,
         "mode": "dvr",
         "color_rgb": (0.97, 0.93, 0.84),  # Warm Ivory Cortical Bone
@@ -101,11 +100,10 @@ PRESETS = {
         "diffuse": 0.68,
         "specular": 0.45,
         "specular_power": 32.0,
-        "description": "بازسازی دقیق استخوان‌ها، خطوط شکستگی، انطباق مفصلی و قطعات خردشده",
+        "description": "بازسازی دقیق استخوان‌ها، خطوط شکستگی، انطباق مفصلی و قطعات خردشده"
     },
     "FOOT_DORSAL": {
         "title_fa": "نمای روی پا و استخوان‌های پنجه (Dorsal Foot & Toes)",
-        "title_en": "Dorsal Foot & Toes",
         "hu_threshold": 72,
         "mode": "dvr",
         "color_rgb": (0.96, 0.92, 0.82),
@@ -113,11 +111,10 @@ PRESETS = {
         "diffuse": 0.70,
         "specular": 0.48,
         "specular_power": 32.0,
-        "description": "تفکیک دقیق کورتکس نازک فالانژها، متاتارس‌ها، کونئیفورم‌ها و ناویکولار",
+        "description": "تفکیک دقیق کورتکس نازک فالانژها، متاتارس‌ها، کونئیفورم‌ها و ناویکولار"
     },
     "BONE_TRANSPARENT_SKIN": {
         "title_fa": "استخوان با بافت نرم شفاف (3D Ghosting)",
-        "title_en": "Bone with Transparent Skin (Ghosting)",
         "hu_threshold": 92,
         "skin_threshold": 25,
         "mode": "dual_surface",
@@ -128,11 +125,10 @@ PRESETS = {
         "diffuse": 0.70,
         "specular": 0.40,
         "specular_power": 28.0,
-        "description": "نمایش استخوان همراه با هاله شفاف پوست جهت بررسی نسبت آسیب به سطح بدن",
+        "description": "نمایش استخوان همراه با هاله شفاف پوست جهت بررسی نسبت آسیب به سطح بدن"
     },
     "CRANIOFACIAL": {
         "title_fa": "جمجمه، فک و صورت (Craniofacial & Skull)",
-        "title_en": "Craniofacial & Skull",
         "hu_threshold": 105,
         "mode": "dvr",
         "color_rgb": (0.98, 0.95, 0.88),  # Pearl Bone
@@ -140,11 +136,10 @@ PRESETS = {
         "diffuse": 0.72,
         "specular": 0.42,
         "specular_power": 30.0,
-        "description": "حفظ حداکثر جزئیات استخوان‌های ظریف بینی، گونه، فک و حدقه چشم",
+        "description": "حفظ حداکثر جزئیات استخوان‌های ظریف بینی، گونه، فک و حدقه چشم"
     },
     "CHEST_RIBCAGE": {
         "title_fa": "قفسه سینه و دنده‌ها (Thorax & Ribcage)",
-        "title_en": "Thorax & Ribcage",
         "hu_threshold": 95,
         "mode": "dvr",
         "color_rgb": (0.95, 0.91, 0.82),
@@ -152,11 +147,10 @@ PRESETS = {
         "diffuse": 0.68,
         "specular": 0.44,
         "specular_power": 30.0,
-        "description": "نمایش پیوسته دنده‌ها، جناغ سینه، کلاویکل‌ها و مهره‌های پشتی توراسیک",
+        "description": "نمایش پیوسته دنده‌ها، جناغ سینه، کلاویکل‌ها و مهره‌های پشتی توراسیک"
     },
     "SPINE_VERTEBRAE": {
         "title_fa": "ستون فقرات و مهره‌ها (Spine & Vertebrae)",
-        "title_en": "Spine & Vertebrae",
         "hu_threshold": 100,
         "mode": "dvr",
         "color_rgb": (0.95, 0.91, 0.82),
@@ -164,11 +158,10 @@ PRESETS = {
         "diffuse": 0.70,
         "specular": 0.45,
         "specular_power": 32.0,
-        "description": "تفکیک دقیق بدنه مهره، پدیکل، زائده‌های خاری، مجرای نخاعی و کانال نخاع",
+        "description": "تفکیک دقیق بدنه مهره، پدیکل، زائده‌های خاری، مجرای نخاعی و کانال نخاع"
     },
     "PELVIS_ACETABULUM": {
         "title_fa": "حلقه لگن و استابولوم (Pelvis & Acetabulum)",
-        "title_en": "Pelvis & Acetabulum",
         "hu_threshold": 90,
         "mode": "dvr",
         "color_rgb": (0.96, 0.91, 0.82),
@@ -176,11 +169,10 @@ PRESETS = {
         "diffuse": 0.70,
         "specular": 0.46,
         "specular_power": 32.0,
-        "description": "ارزیابی ستون‌های قدامی/خلفی استابولوم، ساکروم و مفاصل ساکروایلیاک",
+        "description": "ارزیابی ستون‌های قدامی/خلفی استابولوم، ساکروم و مفاصل ساکروایلیاک"
     },
     "VASCULAR_CTA_MIP": {
         "title_fa": "آنژیوگرافی عروق ۳D MIP (Vascular Angio)",
-        "title_en": "Vascular CTA MIP",
         "hu_threshold": 115,
         "mode": "mip",
         "color_rgb": (0.95, 0.25, 0.15),  # Crimson Arterial
@@ -188,42 +180,44 @@ PRESETS = {
         "diffuse": 0.75,
         "specular": 0.35,
         "specular_power": 25.0,
-        "description": "نمایش سه‌بعدی حداکثر شدت تصویر (MIP) جهت بررسی عروق حاجب، آنوریسم و تنگی",
-    },
+        "description": "نمایش سه‌بعدی حداکثر شدت تصویر (MIP) جهت بررسی عروق حاجب، آنوریسم و تنگی"
+    }
 }
 
 
 # ==============================================================================
-# 2. Artifact cleanup + gantry-tilt helpers
+# ۲. توابع کمکی پاکسازی آرتیفکت و اصلاح زاویه گانتری
 # ==============================================================================
 ENABLE_HARDCODED_CROP = False
 
 
 def clean_slice_artifacts(img):
-    """Smart cleanup of table lines, scanner edges and the corner scout
-    localizer WITHOUT cutting or damaging the foot bones or body rim."""
+    """
+    پاکسازی هوشمند خطوط تخت، لبه‌های اسکنر و لوکالایزر گوشه تصویر
+    بدون قطع کردن یا آسیب به استخوان‌های کف پا یا پیرامون بدن.
+    """
     if img is None or img.size == 0:
         return img
-    if not ENABLE_HARDCODED_CROP:      # the fixed crop amputates anatomy (e.g. the heel)
+    if not ENABLE_HARDCODED_CROP:      # این برش ثابت قسمت‌هایی از آناتومی (مثلاً پاشنه) را می‌برید
         return img
 
     h, w = img.shape[:2]
     cleaned = img.copy()
 
-    # zero the reference scout localizer in the far bottom-right corner
+    # صفر کردن لوکالایزر مرجع اسکات در گوشه شدید پایین-راست
     cleaned[int(h * 0.78):, int(w * 0.76):] = 0
 
-    # zero the heavy metal edge at the scanner table base
+    # صفر کردن لبه فلزی شدید کف تخت اسکنر
     cleaned[int(h * 0.93):, :] = 0
 
     return cleaned
 
 
 def correct_gantry_tilt(volume, tilt_degrees=16.25, spacing_z=1.25, spacing_y=0.3515, border=0):
-    """Geometric compensation of scanner gantry tilt (un-shearing).
-    Each slice is shifted along Y by the angular offset so the anatomy
-    straightens. (The LPS affine resample handles this implicitly for
-    series loaded through the geometry module; kept for parity.)"""
+    """
+    جبران هندسی شیب گانتری اسکنر (Gantry Tilt Un-shearing).
+    هر مقطع در راستای Y به اندازه انحراف زاویه‌ای شیفت داده می‌شود تا ساختار آناتومیک صاف گردد.
+    """
     if abs(tilt_degrees) < 0.1 or volume is None:
         return volume
 
@@ -242,94 +236,45 @@ def correct_gantry_tilt(volume, tilt_degrees=16.25, spacing_z=1.25, spacing_y=0.
 
 
 # ==============================================================================
-# VTK offscreen probe — VTK abort()s (SIGABRT, not an exception) when the GL
-# context cannot be created (headless Linux without X/EGL). Probe ONCE in a
-# throwaway subprocess so the engine service can never be killed by it.
-# ==============================================================================
-_VTK_PROBE_CACHE: bool | None = None
-_VTK_PROBE_LOCK = threading.Lock()
-
-_VTK_PROBE_CODE = r"""
-import sys
-try:
-    import vtk
-    ren = vtk.vtkRenderer()
-    rw = vtk.vtkRenderWindow()
-    rw.SetOffScreenRendering(1)
-    rw.AddRenderer(ren)
-    rw.SetSize(32, 32)
-    rw.Render()
-    rw.Finalize()
-except BaseException:
-    sys.exit(3)
-sys.exit(0)
-"""
-
-
-def vtk_offscreen_ok() -> bool:
-    """True when VTK can actually render offscreen in THIS environment."""
-    global _VTK_PROBE_CACHE
-    if not VTK_AVAILABLE:
-        return False
-    if _VTK_PROBE_CACHE is not None:
-        return _VTK_PROBE_CACHE
-    with _VTK_PROBE_LOCK:
-        if _VTK_PROBE_CACHE is not None:
-            return _VTK_PROBE_CACHE
-        try:
-            r = subprocess.run(
-                [sys.executable, "-c", _VTK_PROBE_CODE],
-                capture_output=True, timeout=90,
-            )
-            _VTK_PROBE_CACHE = (r.returncode == 0)
-        except Exception:
-            _VTK_PROBE_CACHE = False
-    return _VTK_PROBE_CACHE
-
-
-# ==============================================================================
-# 3. The main Boali 3D reconstruction engine class
+# ۳. کلاس اصلی موتور بازسازی سه‌بعدی بیمارستان بوعلی
 # ==============================================================================
 class Boali3DReconstructor:
-    """Boali Hospital clinical 3D CT processing & rendering engine.
-    Parallel VTK volume ray-casting + offline marching-cubes pipelines."""
+    """
+    موتور بالینی پردازش و رندرینگ سه‌بعدی سی‌تی اسکن بیمارستان بوعلی مریوان.
+    شامل پایپ‌لاین موازی VTK Volume Ray-Casting و Marching Cubes آفلاین.
+    """
 
     def __init__(self, target_resolution=(512, 512), output_size=(800, 800)):
         self.target_res = target_resolution
         self.output_size = output_size
-        self.volume = None             # 8-bit volume (display/DVR only)
-        self.volume_hu = None          # int16 real-HU volume (mesh extraction)
-        self.volume_render16 = None    # uint16 (HU+1024) bone-only, for DVR
-        self.geom = None               # DICOM geometry (Fr, Fc, n, ...)
+        self.volume = None             # حجم 8 بیتی (فقط برای نمایش/DVR)
+        self.volume_hu = None          # حجم int16 با HU واقعی (برای استخراج مش)
+        self.volume_render16 = None    # حجم uint16 (HU+1024) فقط استخوان، برای DVR
+        self.geom = None               # هندسه‌ی DICOM (Fr, Fc, n, ...)
         self.view_up_vtk = None
         self.anterior_vtk = None
-        self.render_dz = 0.6           # mm; voxel depth of the render volume
-        self.supersample = 1           # standard 1x render (no perf loss)
-        self.render_smooth_mm = 0.60   # light kernel-noise smoothing (DVR only)
-        self._render_raw16 = None      # unsmoothed DVR master (live smoothing slider)
-        self._last_mm_per_px = None    # true scale of the last VTK frame (ruler)
+        self.render_dz = 0.6           # mm؛ ضخامت voxel در حجم رندر
+        self.supersample = 1           # رندر استاندارد ۱× بدون افت عملکرد در سیستم کاربر
+        self.render_smooth_mm = 0.60   # هموارسازی ملایم نویز کرنل تیز (فقط برای DVR)
         self._last_backend = "-"
         self.last_render_error = None
-        self.volume_iso = None
-        self.spacing = (1.25, 0.35, 0.35)  # real spacings in mm (dz, dy, dx)
-        self.gantry_tilt = 0.0         # gantry tilt angle in degrees
-        self.series_info: list[dict] = []
-        # web addition: the last parsed full-HU slice stack (slices, positions,
-        # spacing_xy, iop) — lets the service build full-FOV MPR planes from the
-        # SAME parse without reading the DICOM entries twice.
+        self.volume_iso = None         # آرایه سه‌بعدی با بازنمونه‌برداری ایزوتروپیک
+        self.spacing = (1.25, 0.35, 0.35) # فواصل واقعی به میلی‌متر (dz, dy, dx)
+        self.gantry_tilt = 0.0
         self.last_stack = None
+        self.series_info = []         # زاویه شیب گانتری به درجه
         self.metadata = {
             "PatientName": "بیمار بالینی",
             "StudyDescription": "سی‌تی اسکن سه‌بعدی",
-            "SliceCount": 0,
+            "SliceCount": 0
         }
 
-        # mesh cache for fast redraws
+        # متغیرهای کش برای کشیدن سریع‌تر
         self._cached_mesh = {
             "preset_key": None,
             "threshold": None,
             "verts": None,
-            "faces": None,
+            "faces": None
         }
 
         self._vtk_cache = {
@@ -340,15 +285,31 @@ class Boali3DReconstructor:
             "w2i": None,
             "camera": None,
             "focal_pt": None,
-            "radius": None,
+            "radius": None
         }
 
     # --------------------------------------------------------------------------
-    # Loading — from a folder (Windows/offline parity, verbatim)
+    # بارگذاری داده‌ها از پوشه فایل‌های دایکام یا تصاویر مقاطع
     # --------------------------------------------------------------------------
+    def load_series_from_entries(self, entries, slice_thickness=1.25, progress_callback=None, series_uid=None):
+        """بارگذاری مستقیم فایل‌های دایکام از آرایه بایتی به صورت همگام با متد load_series_from_folder."""
+        import tempfile
+        import shutil
+        import os
+
+        temp_dir = tempfile.mkdtemp(prefix="boali_ct3d_")
+        try:
+            for idx, (data, name) in enumerate(entries):
+                fp = os.path.join(temp_dir, f"{idx:05d}_{os.path.basename(name)}")
+                with open(fp, "wb") as f_out:
+                    f_out.write(data)
+            self.load_series_from_folder(temp_dir, slice_thickness=slice_thickness,
+                                         progress_callback=progress_callback, series_uid=series_uid)
+        finally:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+
     def load_series_from_folder(self, folder_path, slice_thickness=1.25, progress_callback=None, series_uid=None):
-        """Load ONE DICOM series (a single SeriesInstanceUID) with real HU
-        values and correct spacing."""
+        """بارگذاری یک سری دایکام (فقط یک SeriesInstanceUID) با HU واقعی و spacing درست."""
         if not os.path.isdir(folder_path):
             raise FileNotFoundError(f"پوشه یافت نشد: {folder_path}")
 
@@ -362,53 +323,34 @@ class Boali3DReconstructor:
                 if os.path.isfile(fp) and os.path.getsize(fp) > 512:
                     candidate_files.append(fp)
         if not candidate_files:
-            raise ValueError(f"هیچ فایل مقطع دایکوم یا تصویری در {folder_path} یافت نشد.")
+            raise ValueError(f"هیچ فایل مقطع دایکام یا تصویری در {folder_path} یافت نشد.")
 
-        entries = []
-        for fp in candidate_files:
-            with open(fp, "rb") as fh:
-                entries.append((fh.read(), os.path.basename(fp)))
-        return self.load_series_from_entries(entries, slice_thickness, progress_callback, series_uid)
+        try:
+            import pydicom
+        except ImportError:
+            raise ImportError("pydicom نصب نیست: pip install pydicom")
 
-    # --------------------------------------------------------------------------
-    # Loading — from in-memory entries (web service path)
-    # --------------------------------------------------------------------------
-    def load_series_from_entries(self, entries, slice_thickness=1.25, progress_callback=None, series_uid=None):
-        """entries: [(bytes, filename)] -> parses headers, groups by series,
-        drops localizers, sorts by true slice position, builds the volume."""
-        import pydicom
-
-        # --- stage 1: headers only; group by series (previously all series were merged)
+        # --- مرحله ۱: فقط هدرها؛ گروه‌بندی بر اساس سری (قبلاً همه‌ی سری‌ها با هم ادغام می‌شدند)
         groups = {}
-        n_total = len(entries)
-        for idx, (data, name) in enumerate(entries):
+        n_total = len(candidate_files)
+        for idx, fp in enumerate(candidate_files):
             try:
-                ds = pydicom.dcmread(io.BytesIO(data), force=True, stop_before_pixels=True)
+                ds = pydicom.dcmread(fp, force=True, stop_before_pixels=True)
                 if not hasattr(ds, "Rows") or not hasattr(ds, "Columns"):
                     continue
                 itype = [str(t).upper() for t in getattr(ds, "ImageType", [])]
                 if "LOCALIZER" in itype or "SCOUT" in itype:
                     continue
                 key = (str(getattr(ds, "SeriesInstanceUID", "?")), int(ds.Rows), int(ds.Columns))
-                groups.setdefault(key, []).append((data, name, ds))
+                groups.setdefault(key, []).append((fp, ds))
             except Exception:
                 continue
             if progress_callback and idx % 25 == 0:
                 progress_callback(int(idx / n_total * 10), f"خواندن هدر {idx+1} از {n_total}...")
 
         if groups:
-            # broken exporters emit a UNIQUE SeriesInstanceUID per slice — when
-            # no real group is large enough, merge everything that shares the
-            # raster geometry into one pseudo-series (legacy behaviour).
-            if len(groups) > 1 and all(len(v) < 4 for v in groups.values()):
-                merged: dict = {}
-                for k, v in groups.items():
-                    mk = ("?", k[1], k[2])
-                    merged.setdefault(mk, []).extend(v)
-                groups = merged
-                self.metadata["SeriesUIDMerged"] = True
             self.series_info = [{"uid": k[0], "rows": k[1], "cols": k[2], "slices": len(v),
-                                 "desc": str(getattr(v[0][2], "SeriesDescription", ""))}
+                                 "desc": str(getattr(v[0][1], "SeriesDescription", ""))}
                                 for k, v in groups.items()]
             if series_uid is not None:
                 chosen = [k for k in groups if k[0] == series_uid]
@@ -419,11 +361,10 @@ class Boali3DReconstructor:
                 key = max(groups, key=lambda k: len(groups[k]))
             items = groups[key]
         else:
-            return self._load_plain_entries(entries, slice_thickness, progress_callback)
+            return self._load_plain_images(candidate_files, slice_thickness, progress_callback)
 
-        # --- stage 2: sort by ImagePositionPatient projected on the slice
-        #     normal (NOT SliceLocation / filename)
-        first = items[0][2]
+        # --- مرحله ۲: مرتب‌سازی با ImagePositionPatient روی نرمال صفحه (نه SliceLocation/نام فایل)
+        first = items[0][1]
         iop = [float(v) for v in getattr(first, "ImageOrientationPatient", [1, 0, 0, 0, 1, 0])]
         normal = np.cross(np.array(iop[:3]), np.array(iop[3:]))
 
@@ -433,12 +374,12 @@ class Boali3DReconstructor:
                 return float(np.dot(normal, np.array([float(v) for v in ipp])))
             return float(getattr(ds, "SliceLocation", getattr(ds, "InstanceNumber", i)))
 
-        keyed = sorted(((pos_of(i, ds), data, name, ds) for i, (data, name, ds) in enumerate(items)), key=lambda t: t[0])
+        keyed = sorted(((pos_of(i, ds), fp) for i, (fp, ds) in enumerate(items)), key=lambda t: t[0])
         uniq, last = [], None
-        for item in keyed:                       # drop duplicate slices
-            if last is None or abs(item[0] - last) > 1e-3:
-                uniq.append(item)
-                last = item[0]
+        for pz, fp in keyed:                       # حذف مقاطع تکراری
+            if last is None or abs(pz - last) > 1e-3:
+                uniq.append((pz, fp))
+                last = pz
         if len(uniq) < 4:
             raise ValueError(f"حداقل ۴ مقطع پیوسته برای بازسازی سه‌بعدی لازم است (یافت‌شده: {len(uniq)}).")
 
@@ -447,7 +388,7 @@ class Boali3DReconstructor:
         dz = float(np.median(diffs)) if len(diffs) else float(slice_thickness)
         if dz <= 1e-3:
             dz = float(getattr(first, "SliceThickness", slice_thickness))
-        self.metadata["IrregularSpacing"] = bool(diffs.max() > 1.15 * dz)    # missing slices
+        self.metadata["IrregularSpacing"] = bool(diffs.max() > 1.15 * dz)    # برش‌های جاافتاده
 
         ps = getattr(first, "PixelSpacing", [0.35, 0.35])
         dy, dx = float(ps[0]), float(ps[1])
@@ -455,42 +396,36 @@ class Boali3DReconstructor:
         self.metadata["PatientName"] = str(getattr(first, "PatientName", "بیمار بالینی")).replace("^", " ")
         self.metadata["StudyDescription"] = str(getattr(first, "StudyDescription", "CT Study"))
         self.metadata["SliceCount"] = len(uniq)
-        self.metadata["SeriesDescription"] = str(getattr(first, "SeriesDescription", ""))
-        self.metadata["SeriesInstanceUID"] = key[0]
-        self.metadata["Modality"] = str(getattr(first, "Modality", "CT"))
-        self.metadata["Rows"], self.metadata["Columns"] = int(key[1]), int(key[2])
-        self.metadata["KVP"] = str(getattr(first, "KVP", ""))
 
-        # --- stage 3: pixels -> real HU (int16) + true slice positions (IPP)
+        # --- مرحله ۳: پیکسل‌ها -> HU واقعی (int16) + موقعیت واقعی هر مقطع (IPP)
+        ds_by_fp = {fp: ds for fp, ds in items}
         slices, ipps, failed = [], [], 0
-        for i, (pz, data, name, _hdr) in enumerate(uniq):
+        for i, (pz, fp) in enumerate(uniq):
             try:
-                ds = pydicom.dcmread(io.BytesIO(data), force=True)
+                ds = pydicom.dcmread(fp, force=True)
                 arr = ds.pixel_array.astype(np.float32)
                 arr = arr * float(getattr(ds, "RescaleSlope", 1.0)) + float(getattr(ds, "RescaleIntercept", 0.0))
                 slices.append(np.clip(arr, -1024, 3071).astype(np.int16))
-                ip = getattr(ds, "ImagePositionPatient", None)
+                ip = getattr(ds_by_fp[fp], "ImagePositionPatient", None)
                 ipps.append(np.array([float(v) for v in ip]) if ip is not None else None)
             except Exception:
                 failed += 1
             if progress_callback and i % 10 == 0:
                 progress_callback(10 + int(i / len(uniq) * 25), f"بارگذاری مقطع {i+1} از {len(uniq)}...")
         if failed:
-            raise RuntimeError(f"{failed} مقطع خوانده نشد (احتمالاً دایکوم فشرده است). نصب کنید: "
+            raise RuntimeError(f"{failed} مقطع خوانده نشد (احتمالاً دایکام فشرده است). نصب کنید: "
                                "pip install pylibjpeg pylibjpeg-libjpeg pylibjpeg-openjpeg python-gdcm")
         if any(p is None for p in ipps):
             ipps = [normal * (k * dz) for k in range(len(slices))]
-        # stash for the MPR builder (web addition, see __init__)
         self.last_stack = (np.stack(slices, axis=0), np.array([u[0] for u in uniq]), (dy, dx), iop)
         self._build_from_slices(np.stack(slices, axis=0), np.array(ipps), iop, (dy, dx), progress_callback)
         return self.volume.shape
 
-    def _load_plain_entries(self, entries, slice_thickness, progress_callback):
-        """Fallback path for PNG/JPG slices (no real HU; display only)."""
+    def _load_plain_images(self, files, slice_thickness, progress_callback):
+        """مسیر پشتیبان برای PNG/JPG (HU واقعی نیست؛ فقط نمایش)."""
         sl = []
-        for data, _name in entries:
-            arr = np.frombuffer(data, dtype=np.uint8)
-            im = cv2.imdecode(arr, cv2.IMREAD_GRAYSCALE)
+        for fp in sorted(files):
+            im = cv2.imread(fp, cv2.IMREAD_GRAYSCALE)
             if im is not None:
                 sl.append(im)
         if len(sl) < 4:
@@ -499,26 +434,13 @@ class Boali3DReconstructor:
         sl = [im if im.shape == (h, w) else cv2.resize(im, (w, h)) for im in sl]
         hu = (np.stack(sl).astype(np.float32) / 255.0 * 3000.0 - 1000.0).astype(np.int16)
         self.metadata["SliceCount"] = len(sl)
-        self.metadata["PlainImages"] = True
         ipp = np.array([[0.0, 0.0, k * float(slice_thickness)] for k in range(len(sl))])
-        self.last_stack = (hu, np.arange(len(sl), dtype=np.float64) * float(slice_thickness), (0.35, 0.35), [1, 0, 0, 0, 1, 0])
         self._build_from_slices(hu, ipp, [1, 0, 0, 0, 1, 0], (0.35, 0.35), progress_callback)
         return self.volume.shape
 
-    def _load_plain_images(self, files, slice_thickness, progress_callback):
-        """Folder variant of the plain-image fallback (desktop parity)."""
-        entries = []
-        for fp in sorted(files):
-            with open(fp, "rb") as fh:
-                entries.append((fh.read(), os.path.basename(fp)))
-        return self._load_plain_entries(entries, slice_thickness, progress_callback)
-
-    # --------------------------------------------------------------------------
-    # Volume construction — orthogonal LPS + bone ROI + fine resample
-    # --------------------------------------------------------------------------
     def _build_from_slices(self, slices, ipp, iop, ps, progress_callback=None, bone_low=150.0, bone_high=300.0):
-        """From HU slices + true geometry, build an orthogonal (unsheared)
-        volume; keep only the bone for rendering."""
+        """از مقاطع HU + هندسه‌ی واقعی، حجم متعامد (بدون شیب/برش) می‌سازد؛ فقط استخوان را برای رندر نگه می‌دارد."""
+        import scipy.ndimage as _ndi
         g = _bg.make_geometry(ipp, iop, ps)
         self.geom = g
         self.gantry_tilt = g["tilt_deg"]
@@ -527,7 +449,7 @@ class Boali3DReconstructor:
 
         if progress_callback:
             progress_callback(38, "بازسازی هندسی متعامد (اصلاح شیب گانتری %.2f°)..." % g["tilt_deg"])
-        grid0 = _bg.make_grid(g, H, W)                      # coarse grid with the true dz
+        grid0 = _bg.make_grid(g, H, W)                      # شبکه‌ی درشت با dz واقعی
         vol0 = _bg.resample(slices, g, grid0, order=1)
         sp0 = grid0["spacing"]
 
@@ -544,53 +466,37 @@ class Boali3DReconstructor:
 
         if progress_callback:
             progress_callback(42, "نمونه‌برداری دقیق از محدوده استخوانی...")
-
-        # RAM-capped fine grid (web-service addition): coarsen uniformly until
-        # the render volume fits the memory budget. Geometry/proportions stay
-        # exact — only the sampling pitch grows.
-        sz = max(0.85, min(self.render_dz, g["dz_perp"]))
-        sy, sx = float(sp0[1]), float(sp0[2])
-        while True:
-            ext = (np.asarray(hi) - np.asarray(lo)) * np.array([sz, sy, sx])
-            shape = tuple(max(int(np.ceil(ext[i] / [sz, sy, sx][i])) + 1, 4) for i in range(3))
-            if int(np.prod(shape)) <= MAX_RENDER_VOXELS or min(sz, sy, sx) >= 3.0:
-                break
-            k = min((int(np.prod(shape)) / MAX_RENDER_VOXELS) ** (1.0 / 3.0) * 1.05, 1.35)
-            sz, sy, sx = sz * k, sy * k, sx * k
-        grid1 = _sub_grid_scaled(grid0, lo, hi, (sz, sy, sx))
-
+        dz_out = max(0.85, min(self.render_dz, g["dz_perp"]))
+        grid1 = _bg.sub_grid(grid0, lo, hi, dz_out)
         hr = _bg.resample(slices, g, grid1, order=1)
         sp1 = grid1["spacing"]
-        del vol0  # free RAM immediately
+        del vol0  # آزادسازی فوری حافظه RAM
 
-        # coarse mask -> fine grid, with an optimal margin so the cortical
-        # bone is preserved completely
+        # ماسک درشت -> شبکه‌ی ریز، با حاشیه بهینه جهت حفظ کامل کورتکس استخوانی
         kd = _ndi.binary_dilation(keep[lo[0]:hi[0] + 1, lo[1]:hi[1] + 1, lo[2]:hi[2] + 1], iterations=4)
         del keep
         iz = np.clip(np.round(np.arange(hr.shape[0]) * sp1[0] / sp0[0]).astype(int), 0, kd.shape[0] - 1)
-        iy = np.clip(np.round(np.arange(hr.shape[1]) * sp1[1] / sp0[1]).astype(int), 0, kd.shape[1] - 1)
-        ix = np.clip(np.round(np.arange(hr.shape[2]) * sp1[2] / sp0[2]).astype(int), 0, kd.shape[2] - 1)
+        iy = np.clip(np.arange(hr.shape[1]), 0, kd.shape[1] - 1)
+        ix = np.clip(np.arange(hr.shape[2]), 0, kd.shape[2] - 1)
         kd_full = kd[iz][:, iy][:, :, ix]
         del kd
         hr_masked = np.where(kd_full, hr, -1000.0).astype(np.float32)
         del hr
-        self.volume_hu = np.clip(hr_masked, -1024, 3071).astype(np.int16)   # for the mesh (unsmoothed)
+        self.volume_hu = np.clip(hr_masked, -1024, 3071).astype(np.int16)   # برای مش (بدون هموارسازی)
 
-        if self.render_smooth_mm > 0:                      # sharp SD65 kernel noise causes shading blotches
+        if self.render_smooth_mm > 0:                      # نویز کرنل تیز SD65 باعث لکه در سایه‌زنی می‌شود
             sg = [self.render_smooth_mm / s for s in sp1]
             sm = _ndi.gaussian_filter(hr_masked, sg)
             hr_masked = np.where(kd_full, sm, -1000.0)
             del sm
         del kd_full
         self.volume_render16 = np.clip(hr_masked + 1024.0, 0, 4095).astype(np.uint16)
-        self._render_raw16 = self.volume_render16.copy()   # live-smoothing master
         del hr_masked
         self.volume = ((np.clip(self.volume_hu, -1000, 2000).astype(np.float32) + 1000.0) / 3000.0 * 255.0).astype(np.uint8)
         self.volume_iso = self.volume
         self.spacing = (float(sp1[0]), float(sp1[1]), float(sp1[2]))
 
-        # in the standard clinical LPS frame, +Z is always toward the head
-        # and +Y is posterior
+        # در مختصات استاندارد بالینی LPS، محور Z همیشه به سمت سر (+Z) و محور Y خلفی (+Y) است
         self.view_up_vtk = (0.0, 0.0, 1.0)
         self.anterior_vtk = (0.0, -1.0, 0.0)
         self._invalidate_cache()
@@ -598,57 +504,28 @@ class Boali3DReconstructor:
             progress_callback(48, f"حجم آماده: {self.volume.shape}، voxel={sp1[0]:.2f}×{sp1[1]:.2f}×{sp1[2]:.2f} mm")
 
     def _invalidate_cache(self):
-        """Reset the render caches when the volume changes."""
+        """ریست کش خطوط رندر هنگام تغییر حجم تصویر."""
         self._cached_mesh = {"preset_key": None, "threshold": None, "verts": None, "faces": None}
-        self._finalize_vtk_window()
         self._vtk_cache = {"preset_key": None, "threshold": None, "renderer": None,
-                           "render_window": None, "w2i": None, "camera": None,
-                           "focal_pt": None, "radius": None}
-
-    def set_render_smooth(self, mm: float) -> float:
-        """LIVE 3D smoothing slider (desktop v3.1.0 parity): re-filter the
-        UNsmoothed DVR master with a gaussian sigma of `mm` millimetres —
-        removes staircase/terrace artifacts and polishes the cortex. Always
-        re-derived from the master copy, so moving the slider repeatedly
-        never compounds the blur. Returns the applied value."""
-        mm = float(np.clip(float(mm), 0.0, 1.20))
-        if self._render_raw16 is None:
-            raise ValueError("هیچ حجم سی‌تی اسکن بارگذاری نشده است.")
-        base = self._render_raw16.astype(np.float32) - 1024.0    # back to HU
-        outside = base <= -999.0                                   # masked air
-        if mm > 0:
-            sg = [mm / s for s in self.spacing]
-            sm = _ndi.gaussian_filter(base, sg)
-            base = np.where(outside, -1000.0, sm)
-        else:
-            base = np.where(outside, -1000.0, base)
-        self.volume_render16 = np.clip(base + 1024.0, 0, 4095).astype(np.uint16)
-        self.render_smooth_mm = mm
-        self._invalidate_cache()
-        return mm
-
-    def _finalize_vtk_window(self):
-        """Isolated VTK GL-context teardown (wglMakeCurrent-safe on Windows)."""
-        rw = self._vtk_cache.get("render_window")
-        if rw is not None:
-            try:
-                rw.Finalize()
-            except Exception:
-                pass
-            self._vtk_cache["render_window"] = None
+                           "render_window": None, "w2i": None, "camera": None, "focal_pt": None, "radius": None}
 
     # --------------------------------------------------------------------------
-    # VTK Direct Volume Rendering pipeline
+    # پایپ‌لاین رندرینگ مستقیم حجم VTK Direct Volume Rendering (DVR)
     # --------------------------------------------------------------------------
     def _prepare_vtk_pipeline(self, preset_key, threshold=None):
-        """DVR on the 16-bit data (HU+1024), transfer functions on REAL HU,
-        PACS-style shading."""
+        """DVR با داده‌ی 16 بیتی (HU+1024)، تابع انتقال بر پایه‌ی HU واقعی و سایه‌زنی مشابه PACS."""
         preset = PRESETS.get(preset_key, PRESETS["BONE_TRAUMA"])
-        H = _mesh_hu(preset_key, threshold) + 40.0          # transparency-ramp midpoint (HU)
+        H = _mesh_hu(preset_key, threshold) + 40.0          # نقطه‌ی میانی شیب شفافیت (HU)
 
+        import threading
         tid = threading.get_ident()
         if self._vtk_cache.get("thread_id") != tid:
-            self._finalize_vtk_window()
+            if self._vtk_cache.get("render_window") is not None:
+                try:
+                    self._vtk_cache["render_window"].Finalize()
+                except Exception:
+                    pass
+                self._vtk_cache["render_window"] = None
 
         if (self._vtk_cache["preset_key"] == preset_key and
             self._vtk_cache["threshold"] == H and
@@ -693,16 +570,16 @@ class Boali3DReconstructor:
                 mapper.SetUseJittering(1)
 
         s = lambda hu: float(hu) + 1024.0
-        # cinematic bone extraction colouring (Siemens Cinematic Rendering style)
+        # رنگ: استخراج استخوان سینماتیک فوق‌پیشرفته مطابق رندرینگ زیمنس سوماتوم (Siemens Cinematic Rendering / Realistic Bone Texture)
         color_func = vtk.vtkColorTransferFunction()
         color_func.AddRGBPoint(0,           0.00, 0.00, 0.00)
         color_func.AddRGBPoint(s(H - 140),  0.00, 0.00, 0.00)
-        color_func.AddRGBPoint(s(H - 70),   0.38, 0.22, 0.14)   # deep marrow-cavity shadows
-        color_func.AddRGBPoint(s(H - 20),   0.65, 0.46, 0.32)   # inner sponge trabeculae, organic warmth
-        color_func.AddRGBPoint(s(H + 30),   0.89, 0.79, 0.66)   # middle trabecular layer
-        color_func.AddRGBPoint(s(H + 140),  0.97, 0.92, 0.84)   # dense natural-ivory cortex
-        color_func.AddRGBPoint(s(H + 380),  0.99, 0.97, 0.93)   # bright dense calcified edges
-        color_func.AddRGBPoint(4095,        1.00, 1.00, 0.98)   # peak bone reflectance
+        color_func.AddRGBPoint(s(H - 70),   0.38, 0.22, 0.14)   # سایه عمیق بافت مغز استخوان و فرورفتگی‌ها (Cavity Depth)
+        color_func.AddRGBPoint(s(H - 20),   0.65, 0.46, 0.32)   # ترابکول‌های اسفنجی درونی با گرمای ارگانیک
+        color_func.AddRGBPoint(s(H + 30),   0.89, 0.79, 0.66)   # لایه میانی استخوان ترابکولار
+        color_func.AddRGBPoint(s(H + 140),  0.97, 0.92, 0.84)   # کورتکس متراکم عاجی طبیعی
+        color_func.AddRGBPoint(s(H + 380),  0.99, 0.97, 0.93)   # لبه‌های متراکم کلسیمی درخشان
+        color_func.AddRGBPoint(4095,        1.00, 1.00, 0.98)   # اوج بازتاب استخوانی
 
         opacity_func = vtk.vtkPiecewiseFunction()
         opacity_func.AddPoint(0,            0.00)
@@ -712,9 +589,9 @@ class Boali3DReconstructor:
         opacity_func.AddPoint(s(H + 150),   0.98)
         opacity_func.AddPoint(4095,         1.00)
 
-        # gradient modulation: solid interior bone + no slice banding
+        # مدولاسیون گرادیان جهت استحکام بافت یکپارچه داخلی استخوان و حذف کامل خطوط راه‌راه مقاطع
         grad_func = vtk.vtkPiecewiseFunction()
-        grad_func.AddPoint(0,   0.85)   # 85% base opacity at zero gradient (solid bone)
+        grad_func.AddPoint(0,   0.85)   # ماتی پایه ۸۵٪ در شیب صفر جهت توپُر ماندن استخوان
         grad_func.AddPoint(25,  0.95)
         grad_func.AddPoint(60,  1.00)
 
@@ -725,7 +602,7 @@ class Boali3DReconstructor:
         prop.SetScalarOpacityUnitDistance(max(min(dx, dy), 0.2))
         prop.ShadeOn()
         prop.SetInterpolationTypeToLinear()
-        # cinematic bone shading with depth contrast + trabecular relief
+        # تنظیمات سایه‌پردازی استخوان سینماتیک با کنتراست عمقی و برجسته‌سازی ترابکولار
         prop.SetAmbient(0.32)
         prop.SetDiffuse(0.74)
         prop.SetSpecular(0.38)
@@ -739,8 +616,7 @@ class Boali3DReconstructor:
         renderer.SetBackground(0.0, 0.0, 0.0)
         renderer.AddVolume(volume_actor)
 
-        # geometric centre + radius of the bone structure -> a fully stable
-        # frame at every one of the 360 degrees (no zoom drift)
+        # محاسبه مرکز هندسی و شعاع ساختار استخوانی جهت تثبیت کامل کادر و عدم زوم در تمام ۳۶۰ درجه
         bone_thresh = int(H - 40.0 + 1024.0)
         bone_pts = np.where(vol_to_use > bone_thresh)
         if len(bone_pts[0]) > 200:
@@ -770,7 +646,7 @@ class Boali3DReconstructor:
         fill_light.SetIntensity(0.32)
         renderer.AddLight(fill_light)
 
-        # rim/edge light separating the bone silhouette from the dark background
+        # نور پس‌زمینه لبه‌ها (Rim / Edge Light) جهت تفکیک سه‌بعدی لبه‌های استخوان از پس‌زمینه تاریک
         rim_light = vtk.vtkLight()
         rim_light.SetPosition(focal_pt[0] - 450, focal_pt[1] + 500, focal_pt[2] - 300)
         rim_light.SetFocalPoint(*focal_pt)
@@ -778,7 +654,7 @@ class Boali3DReconstructor:
         rim_light.SetIntensity(0.28)
         renderer.AddLight(rim_light)
 
-        # fixed 22-degree view angle + analytic spherical distance, constant scale
+        # زاویه دید ثابت ۲۲ درجه با فاصله کروی تحلیلی و مقیاس ثابت
         cam_view_angle = 22.0
         half_fov_rad = math.radians(cam_view_angle / 2.0)
         dist = (bone_radius * 1.38) / math.sin(half_fov_rad)
@@ -803,10 +679,9 @@ class Boali3DReconstructor:
             "initial_view_angle": cam_view_angle
         }
 
-    def _render_vtk(self, angle_deg=0.0, elevation_deg=10.0, zoom=1.0, preset_key="BONE_TRAUMA", threshold=None):
-        """Render one angular frame with the VTK engine — analytic spherical
-        orbit at a 100% constant scale. threshold: live HU override (slider)."""
-        self._prepare_vtk_pipeline(preset_key, threshold)
+    def _render_vtk(self, angle_deg=0.0, elevation_deg=10.0, zoom=1.0, preset_key="BONE_TRAUMA"):
+        """رندر یک فریم زاویه‌ای مشخص توسط موتور VTK با مدار کروی تحلیلی و مقیاس ۱۰۰٪ ثابت."""
+        self._prepare_vtk_pipeline(preset_key)
 
         camera = self._vtk_cache["camera"]
         render_window = self._vtk_cache["render_window"]
@@ -815,11 +690,11 @@ class Boali3DReconstructor:
         fp = self._vtk_cache["focal_pt"]
         dist = self._vtk_cache["radius"]
 
-        # fully analytic spherical orbit — constant distance at every angle
+        # موقعیت مداری کروی کاملاً تحلیلی (Spherical Orbit) - تضمین فاصله ثابت در تمام زوایا
         rad_az = math.radians(float(angle_deg))
         rad_el = math.radians(float(elevation_deg))
 
-        # LPS: +Z toward the head, +Y posterior, -Y anterior, +X patient left
+        # مختصات LPS: +Z به سمت سر، +Y خلفی (Posterior)، -Y قدامی (Anterior)، +X چپ
         cam_x = fp[0] + dist * math.sin(rad_az) * math.cos(rad_el)
         cam_y = fp[1] - dist * math.cos(rad_az) * math.cos(rad_el)
         cam_z = fp[2] + dist * math.sin(rad_el)
@@ -828,9 +703,8 @@ class Boali3DReconstructor:
         camera.SetFocalPoint(fp[0], fp[1], fp[2])
         camera.SetViewUp(0.0, 0.0, 1.0)
 
-        # fixed optical view angle — no relative Zoom call (it accumulated)
-        cam_view = 22.0 / max(0.35, float(zoom or 1.0))
-        camera.SetViewAngle(cam_view)
+        # زاویه دید اپتیکال ثابت - بدون فراخوانی Zoom نسبی که باعث زوم تصاعدی می‌شد
+        camera.SetViewAngle(22.0)
         renderer.ResetCameraClippingRange()
 
         render_window.Render()
@@ -842,23 +716,18 @@ class Boali3DReconstructor:
         scalars = vtk_image.GetPointData().GetScalars()
         img_np = numpy_support.vtk_to_numpy(scalars).reshape(dims[1], dims[0], 3)
         img_bgr = cv2.cvtColor(np.flipud(img_np), cv2.COLOR_RGB2BGR)
-        if img_bgr.shape[1] != self.output_size[0]:   # supersampling -> area-average downscale
+        if img_bgr.shape[1] != self.output_size[0]:   # supersampling -> کوچک‌کردن با میانگین‌گیری ناحیه‌ای
             img_bgr = cv2.resize(img_bgr, (self.output_size[0], self.output_size[1]), interpolation=cv2.INTER_AREA)
-
-        # true frame scale for the mm ruler: full visible height spans
-        # 2*dist*tan(fov/2) millimetres at the focal plane
-        self._last_mm_per_px = (2.0 * dist * math.tan(math.radians(cam_view) / 2.0)) / float(max(img_bgr.shape[0], 1))
 
         self._last_backend = "VTK Ray-Casting Engine"
         self._add_clinical_overlay(img_bgr, angle_deg, preset_key)
         return img_bgr
 
     # --------------------------------------------------------------------------
-    # Marching Cubes + Taubin/Laplacian fallback engine
+    # موتور پشتیبان Marching Cubes + Taubin / Laplacian Smoothing
     # --------------------------------------------------------------------------
     def _build_and_repair_mesh(self, preset_key, threshold=None, target_triangles=300000):
-        """Bone mesh from real HU. threshold is in HU. Output verts are
-        (z,y,x) mm, centered."""
+        """مش استخوان از HU واقعی. threshold بر حسب HU است. خروجی verts به ترتیب (z,y,x) mm و مرکزشده."""
         if self.volume_hu is None:
             raise ValueError("هیچ حجم HU بارگذاری نشده است.")
         th = _mesh_hu(preset_key, threshold)
@@ -875,19 +744,17 @@ class Boali3DReconstructor:
                              "verts": verts, "faces": faces}
         return verts, faces
 
-    def _render_mesh_painters(self, angle_deg=0.0, preset_key="BONE_TRAUMA", elevation_deg=10.0, threshold=None):
-        """Surface-mesh rendering with the Painter algorithm + Blinn-Phong
-        shading (the offline engine for systems without a GL context)."""
+    def _render_mesh_painters(self, angle_deg=0.0, preset_key="BONE_TRAUMA"):
+        """رندر مش سطحی با الگوریتم Painter و سایه‌پردازی بلین-فونگ."""
         preset = PRESETS.get(preset_key, PRESETS["BONE_TRAUMA"])
-        verts, faces = self._build_and_repair_mesh(preset_key, threshold=threshold, target_triangles=60000)
-        self._last_mm_per_px = None   # painter scale differs per geometry — no ruler
+        verts, faces = self._build_and_repair_mesh(preset_key, target_triangles=60000)
 
         W_scr, H_scr = self.output_size
         img = np.zeros((H_scr, W_scr, 3), dtype=np.uint8)
         img[:, :] = (16, 18, 24)
 
         rad_y = math.radians(angle_deg)
-        rad_x = math.radians(float(elevation_deg))
+        rad_x = math.radians(10.0)
 
         Ry = np.array([[math.cos(rad_y), 0, math.sin(rad_y)], [0, 1, 0], [-math.sin(rad_y), 0, math.cos(rad_y)]])
         Rx = np.array([[1, 0, 0], [0, math.cos(rad_x), -math.sin(rad_x)], [0, math.sin(rad_x), math.cos(rad_x)]])
@@ -921,7 +788,7 @@ class Boali3DReconstructor:
             (shade * (col[0] * 255.0)).astype(np.uint8)
         ], axis=1)
 
-        # rotation-independent constant scale from the full 3-D extent
+        # مقیاس ثابت و مستقل از زاویه چرخش، بر اساس حداکثر بعد سه بعدی کل هندسه
         max_extent = max(
             float(np.ptp(coords[:, 0])),
             float(np.ptp(coords[:, 1])),
@@ -941,44 +808,26 @@ class Boali3DReconstructor:
         return img
 
     # --------------------------------------------------------------------------
-    # Public API
+    # رابط‌های عمومی (Public API)
     # --------------------------------------------------------------------------
-    def render_shaded_view(self, angle_deg=0.0, elevation_deg=10.0, zoom=1.4, preset_key="BONE_TRAUMA", threshold=None):
-        """Render the 3D view at the given angle, auto-selecting the best
-        available engine. threshold: live HU override (density slider)."""
+    def render_shaded_view(self, angle_deg=0.0, elevation_deg=10.0, zoom=1.4, preset_key="BONE_TRAUMA"):
+        """رندر سه‌بعدی تصویر در زاویه مشخص با انتخاب هوشمند بهترین موتور در دسترس."""
         if self.volume is None:
             raise ValueError("هیچ حجم سی‌تی اسکن بارگذاری نشده است.")
 
-        if VTK_AVAILABLE and vtk_offscreen_ok():
+        if VTK_AVAILABLE:
             try:
-                frame = self._render_vtk(angle_deg, elevation_deg, zoom, preset_key, threshold)
+                frame = self._render_vtk(angle_deg, elevation_deg, zoom, preset_key)
                 self._last_backend = "VTK Ray-Casting Engine"
                 return frame
             except Exception as e:
-                self.last_render_error = repr(e)      # previously silently ignored
-                self._finalize_vtk_window()
+                self.last_render_error = repr(e)      # قبلاً بی‌صدا نادیده گرفته می‌شد
 
-        self._last_backend = "Mesh Painter (Blinn-Phong)"
-        return self._render_mesh_painters(angle_deg, preset_key, elevation_deg, threshold)
-
-    def render_cine_frames(self, num_frames=24, preset_key="BONE_TRAUMA", elevation_deg=10.0,
-                           progress_callback=None, threshold=None):
-        """A continuous 360-degree orbit series — frames returned in memory
-        (web path; the folder-writing variant is kept below)."""
-        angles = np.linspace(0, 360, num_frames, endpoint=False)
-        frames = []
-        for idx, ang in enumerate(angles):
-            frames.append(self.render_shaded_view(angle_deg=ang, elevation_deg=elevation_deg,
-                                                  preset_key=preset_key, threshold=threshold))
-            if progress_callback:
-                progress_callback(50 + int((idx / num_frames) * 48),
-                                  f"رندر فریم چرخشی {idx+1} از {num_frames} ({int(ang)}°)...")
-        # orderly GL-context teardown at the end of the thread (wglMakeCurrent fix)
-        self._finalize_vtk_window()
-        return frames
+        self._last_backend = "Painter fallback (low quality)"
+        return self._render_mesh_painters(angle_deg, preset_key)
 
     def generate_full_360_cine(self, output_dir, num_frames=24, preset_key="BONE_TRAUMA", progress_callback=None):
-        """Desktop parity: render the 360-degree orbit and write PNG frames."""
+        """تولید یک سری پیوسته ۳۶۰ درجه از تمام زوایای چرخش و ذخیره آنها."""
         os.makedirs(output_dir, exist_ok=True)
         angles = np.linspace(0, 360, num_frames, endpoint=False)
         frame_paths = []
@@ -993,34 +842,29 @@ class Boali3DReconstructor:
                 pct = 50 + int((idx / num_frames) * 48)
                 progress_callback(pct, f"رندر فریم چرخشی {idx+1} از {num_frames} ({int(ang)}°)...")
 
-        # orderly GL-context teardown at the end of the thread (wglMakeCurrent fix)
-        self._finalize_vtk_window()
+        # آزادسازی مرتب کانتکست OpenGL در انتهای کار ترد جهت جلوگیری از خطای wglMakeCurrent
+        if self._vtk_cache.get("render_window") is not None:
+            try:
+                self._vtk_cache["render_window"].Finalize()
+            except Exception:
+                pass
+            self._vtk_cache["render_window"] = None
 
         return frame_paths
 
-    def build_stl_bytes(self, preset_key="BONE_TRAUMA", threshold=None, target_triangles=300000):
-        """STL with real dimensions (mm) in patient (LPS) coordinates,
-        unmirrored, outward normals — returned as bytes (web path)."""
-        verts, faces = self._build_and_repair_mesh(preset_key, threshold, target_triangles)
-        v_xyz = _bg.uvw_to_patient(verts, self.geom) if self.geom is not None else verts[:, ::-1].copy()
-        return _bm.stl_bytes_xyz(
-            v_xyz, faces,
-            header=b"Boali Hospital Radiology AI Platform - 3D Bone Model (Aram Mostafaei)",
-        )
-
     def export_stl(self, output_stl_path, preset_key="BONE_TRAUMA", threshold=None, target_triangles=300000):
-        """Desktop parity: write the STL to a file."""
+        """STL با ابعاد واقعی (mm) در مختصات بیمار (LPS)، غیرآینه‌ای و با normal رو به بیرون."""
         verts, faces = self._build_and_repair_mesh(preset_key, threshold, target_triangles)
         v_xyz = _bg.uvw_to_patient(verts, self.geom) if self.geom is not None else verts[:, ::-1].copy()
         _bm.write_stl_xyz(output_stl_path, v_xyz, faces,
                           header=b"Boali Hospital Radiology AI Platform - 3D Bone Model (Aram Mostafaei)")
         return output_stl_path
 
+
     def load_series_from_slices(self, slices_list, slice_thickness=1.25, progress_callback=None):
-        """Construct the 3D volume directly from preloaded numpy slice
-        images in memory."""
+        """Constructs 3D volume directly from preloaded numpy slice images in memory."""
         sl = []
-        for s in slices_list:
+        for idx, s in enumerate(slices_list):
             img = s
             if len(img.shape) == 3:
                 img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
@@ -1038,31 +882,22 @@ class Boali3DReconstructor:
         return self.volume.shape
 
     def export_stl_mesh(self, output_stl_path, threshold=None):
-        """Studio-interface compatibility: extract the bone surface mesh and
-        save the STL."""
+        """سازگاری با اینترفیس استودیو: استخراج مش سطحی استخوان و ذخیره STL."""
         self.export_stl(output_stl_path, preset_key="BONE_TRAUMA", threshold=threshold)
         if self._cached_mesh.get("verts") is not None:
             return len(self._cached_mesh["verts"]), len(self._cached_mesh["faces"])
         return 10000, 20000
 
-    def render_orthogonal_snapshots(self, preset_key="BONE_TRAUMA"):
-        """AP, Oblique, Lateral and Posterior key views — in memory (web)."""
-        out = {}
-        for label, ang in (("AP", 0), ("OBLIQUE", 45), ("LATERAL", 90), ("POSTERIOR", 180)):
-            out[label] = self.render_shaded_view(ang, preset_key=preset_key)
-        return out
-
     def save_orthogonal_snapshots(self, output_dir, preset_key="BONE_TRAUMA"):
-        """Desktop parity: save the orthogonal key views as JPGs."""
+        """ذخیره نماهای ارتوگونال AP، Lateral، Posterior و Oblique."""
         os.makedirs(output_dir, exist_ok=True)
         key_angles = [("AP", 0), ("OBLIQUE", 45), ("LATERAL", 90), ("POSTERIOR", 180)]
         for label, ang in key_angles:
             view = self.render_shaded_view(ang, preset_key)
-            cv2.imwrite(os.path.join(output_dir, f"KEY_3D_{label}.jpg"), view,
-                        [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+            cv2.imwrite(os.path.join(output_dir, f"KEY_3D_{label}.jpg"), view, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
 
     def _add_clinical_overlay(self, img_bgr, angle_deg, preset_key):
-        """Hospital PACS metadata overlay on the output frames."""
+        """افزودن متادیتای تخصصی پکس بیمارستانی بر روی فریم‌های خروجی."""
         h, w = img_bgr.shape[:2]
         ang = int(angle_deg) % 360
         direction = "AP" if ang < 25 or ang > 335 else ("Oblique" if ang < 75 or ang > 285 else ("Lateral" if ang < 115 or ang > 245 else "Posterior"))
@@ -1082,17 +917,7 @@ class Boali3DReconstructor:
         cv2.putText(img_bgr, backend, (w - bw - 16, 46),
                     cv2.FONT_HERSHEY_DUPLEX, 0.38, (148, 163, 184), 1, cv2.LINE_AA)
 
-        brand = "Aram Mostafaei | v3.1.0"
+        brand = "Aram Mostafaei | v3.0.2"
         (brw, _), _ = cv2.getTextSize(brand, cv2.FONT_HERSHEY_DUPLEX, 0.38, 1)
         cv2.putText(img_bgr, brand, (w - brw - 16, h - 14),
                     cv2.FONT_HERSHEY_DUPLEX, 0.38, (100, 116, 139), 1, cv2.LINE_AA)
-
-
-def _sub_grid_scaled(grid, lo_idx, hi_idx, spacing):
-    """Sub-grid (ROI) with a fully specified spacing (dz, dy, dx) — the RAM
-    cap needs to coarsen in-plane as well, which stock sub_grid cannot."""
-    org = np.asarray(grid["origin"], dtype=np.float64) + np.asarray(lo_idx) * np.asarray(grid["spacing"])
-    ext = (np.asarray(hi_idx) - np.asarray(lo_idx)) * np.asarray(grid["spacing"])
-    sp = [float(s) for s in spacing]
-    shape = tuple(max(int(np.ceil(ext[i] / sp[i])) + 1, 4) for i in range(3))
-    return dict(origin=tuple(org), spacing=tuple(sp), shape=shape)

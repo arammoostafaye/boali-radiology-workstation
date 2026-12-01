@@ -1,32 +1,20 @@
-"""boali_geometry — DICOM LPS canonical orthogonal volume geometry.
-
-PORTED VERBATIM from the author's desktop suite (boali-radiology-suite,
-tag v3.1.0, file boali_geometry.py — Aram Mostafaei, Boali Hospital
-Marivan imaging unit). This module is the geometric heart of the old
-3D bone reconstruction engine: it converts CT slice stacks (axial,
-coronal, sagittal or gantry-tilted oblique acquisitions) into an
-orthogonal volume in the standard clinical LPS frame:
-
-  Z = Superior (head at +Z, feet at -Z)
-  Y = Posterior (spine/table at +Y, front of body at -Y)
-  X = Left      (patient left at +X)
-
-Consequences:
-  - the patient's head is always at the top of the render;
-  - the anterior (AP, 0 deg) view always looks straight at the front
-    of the body with no distortion;
-  - gantry tilt is un-sheared implicitly by the affine resampling.
 """
+boali_geometry.py - بازسازی حجم متعامد در مختصات استاندارد بالینی بیمار (DICOM LPS)
+توسعه: آرام مصطفائی | واحد تصویربرداری بیمارستان بوعلی مریوان
 
-from __future__ import annotations
-
+این ماژول مقاطع سی‌تی اسکن را (چه محوری Axial، چه تاجی Coronal، چه ساجیتال یا مایل با شیب گانتری)
+به حجم متعامد استاندارد بالینی (Z=Superior, Y=Posterior, X=Left) تبدیل می‌کند.
+در نتیجه:
+  - سر بیمار همیشه در بالا (+Z) و پاها در پایین قرار می‌گیرند.
+  - جلوی بدن در سمت قدامی (-Y) و ستون فقرات/تخت در سمت خلفی (+Y) قرار می‌گیرند.
+  - نمای قدامی (AP View 0°) همیشه مستقیم از روبه‌رو و بدون اعوجاج رندر می‌شود.
+"""
 import numpy as np
 import scipy.ndimage as ndi
 
 
 def make_geometry(ipp, iop, pixel_spacing):
-    """ipp: (N,3) slice positions | iop: (6,) row/col direction cosines
-    | pixel_spacing: (dy, dx) -> geometry dict used by make_grid/resample."""
+    """ipp: (N,3) موقعیت مقاطع | iop: (6,) بردارهای ردیف و ستون | pixel_spacing: (dy, dx)"""
     ipp = np.asarray(ipp, dtype=np.float64)
     iop = np.asarray(iop, dtype=np.float64)
     Fr = iop[:3] / (np.linalg.norm(iop[:3]) + 1e-12)
@@ -52,7 +40,7 @@ def make_geometry(ipp, iop, pixel_spacing):
 
 
 def make_grid(g, H, W, dz_out=None):
-    """Orthogonal sampling grid in the clinical LPS frame (Z, Y, X)."""
+    """ایجاد شبکه‌ی متعامد در مختصات استاندارد بالینی LPS (Z, Y, X)."""
     N = g["N"]
     corners_krc = np.array([[k, r, c] for k in (0, N - 1) for r in (0, H - 1) for c in (0, W - 1)], dtype=np.float64)
     pts_lps = corners_krc @ g["A"].T
@@ -75,7 +63,7 @@ def make_grid(g, H, W, dz_out=None):
 
 
 def sub_grid(grid, lo_idx, hi_idx, dz_out=None):
-    """Sub-grid (ROI) between indices lo..hi in (Z, Y, X) coordinates."""
+    """زیرشبکه (ROI) با شاخص‌های lo..hi در مختصات (Z, Y, X)."""
     sp = list(grid["spacing"])
     org = np.asarray(grid["origin"], dtype=np.float64) + np.asarray(lo_idx) * np.asarray(sp)
     ext = (np.asarray(hi_idx) - np.asarray(lo_idx)) * np.asarray(sp)
@@ -86,9 +74,7 @@ def sub_grid(grid, lo_idx, hi_idx, dz_out=None):
 
 
 def resample(slices, g, grid, order=1, cval=-1000.0):
-    """Orthogonal resampling of the slice stack into the standard clinical
-    (Z, Y, X) volume. One affine_transform per grid — gantry tilt and
-    oblique acquisitions are corrected implicitly."""
+    """نمونه‌برداری متعامد slices به حجم استاندارد (Z, Y, X) در مختصات بالینی بیمار."""
     sp = grid["spacing"]
     z_min, y_min, x_min = grid["origin"]
     Ainv = np.linalg.inv(g["A"])
@@ -114,5 +100,5 @@ def resample(slices, g, grid, order=1, cval=-1000.0):
 
 
 def uvw_to_patient(verts_zyx, g):
-    """(Z, Y, X) points -> patient LPS (x, y, z)."""
+    """نقاط (Z, Y, X) به مختصات LPS بیمار."""
     return np.ascontiguousarray(verts_zyx[:, [2, 1, 0]], dtype=np.float32)
