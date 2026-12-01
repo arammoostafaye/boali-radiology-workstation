@@ -1059,36 +1059,13 @@ function LungConsole({ run }: { run: EngineRunState }) {
   );
 }
 
-/* ================= 4. MAMMO — triage suite layout =================== */
+/* ================= 4. MAMMO — triage suite layout (Quad-View 2x2) =================== */
 
 function MammoSuite({ run }: { run: EngineRunState }) {
   const meta = MODULES[3];
   const r = run.result as MammoResult | null;
   const res = r && r.engine === "mammography" ? r : null;
   const m = res?.metrics;
-
-  const [activeSlot, setActiveSlot] = useState<"R-CC" | "L-CC" | "R-MLO" | "L-MLO">("R-CC");
-  const [quadImages, setQuadImages] = useState<Record<string, string>>({});
-
-  // Auto assign incoming image to the active slot or detected view position
-  useEffect(() => {
-    const imgUrl = (res && (res as any).preview_image) || run.inputPreview;
-    if (imgUrl) {
-      const view = m?.view_position?.toUpperCase();
-      let slot = activeSlot;
-      if (view?.includes("CC") && view?.includes("R")) slot = "R-CC";
-      else if (view?.includes("CC") && view?.includes("L")) slot = "L-CC";
-      else if (view?.includes("MLO") && view?.includes("R")) slot = "R-MLO";
-      else if (view?.includes("MLO") && view?.includes("L")) slot = "L-MLO";
-      else if (run.inputName?.toLowerCase().includes("r-cc") || run.inputName?.toLowerCase().includes("1.dcm")) slot = "R-CC";
-      else if (run.inputName?.toLowerCase().includes("l-cc") || run.inputName?.toLowerCase().includes("2.dcm")) slot = "L-CC";
-      else if (run.inputName?.toLowerCase().includes("r-mlo") || run.inputName?.toLowerCase().includes("3.dcm")) slot = "R-MLO";
-      else if (run.inputName?.toLowerCase().includes("l-mlo") || run.inputName?.toLowerCase().includes("4.dcm")) slot = "L-MLO";
-
-      setQuadImages((prev) => ({ ...prev, [slot]: imgUrl }));
-      setActiveSlot(slot);
-    }
-  }, [res, run.inputPreview, run.inputName, m?.view_position]);
 
   const probs = useMemo(
     () =>
@@ -1149,63 +1126,75 @@ function MammoSuite({ run }: { run: EngineRunState }) {
       ]
     : [];
 
-  const quadSlots: Array<{ id: "R-CC" | "L-CC" | "R-MLO" | "L-MLO"; label: string; sub: string }> = [
-    { id: "R-CC", label: "R-CC", sub: "Right Craniocaudal" },
-    { id: "L-CC", label: "L-CC", sub: "Left Craniocaudal" },
-    { id: "R-MLO", label: "R-MLO", sub: "Right Mediolateral Oblique" },
-    { id: "L-MLO", label: "L-MLO", sub: "Left Mediolateral Oblique" },
+  // 4 clinical projections slots
+  const [selectedSlot, setSelectedSlot] = useState<string>("R-CC");
+
+  const slots = [
+    { id: "R-CC", label: "R-CC", full: "Right Cranio-Caudal", side: "Right" },
+    { id: "L-CC", label: "L-CC", full: "Left Cranio-Caudal", side: "Left" },
+    { id: "R-MLO", label: "R-MLO", full: "Right Medio-Lateral Oblique", side: "Right" },
+    { id: "L-MLO", label: "L-MLO", full: "Left Medio-Lateral Oblique", side: "Left" },
   ];
+
+  const primaryImage = (res && (res as any).preview_image) || run.inputPreview || null;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 lg:flex-row">
-      {/* left: mammogram 4-view Quad Grid */}
+      {/* left: 2x2 Quad-View Clinical Layout */}
       <section
-        className="flex min-h-0 flex-col gap-2.5 rounded-2xl border border-[#253548] bg-[#0d1622] p-2.5 lg:w-[52%]"
-        aria-label="Mammogram 4-View Quad Grid"
+        className="flex min-h-0 flex-col gap-2 rounded-2xl border border-[#253548] bg-[#0d1622] p-3 lg:w-[52%]"
+        aria-label="Mammogram Quad-View"
       >
-        <div className="flex items-center justify-between">
-          <p className="text-[11px] font-bold tracking-widest" style={{ color: meta.accent }}>
-            MAMMOGRAPHY QUAD-VIEW · نماهای چهارگانه استاندارد
-          </p>
-          <span className="text-[10px] text-[#8fa3b8]">
-            نمای فعال: <span className="font-bold text-[#38bdf8]">{activeSlot}</span>
+        <div className="flex items-center justify-between pb-1 border-b border-[#1b2736]">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-[#f472b6] animate-pulse" />
+            <p className="text-[11px] font-bold tracking-widest text-[#f472b6]">
+              MAMMOGRAPHY QUAD-VIEW (2×2 CLINICAL LAYOUT)
+            </p>
+          </div>
+          <span className="text-[10px] text-[#8fa3b8] font-mono">
+            R-CC · L-CC · R-MLO · L-MLO
           </span>
         </div>
 
-        {/* 2x2 Symmetrical Clinical Quad Layout */}
-        <div className="grid min-h-[420px] flex-1 grid-cols-2 grid-rows-2 gap-2 rounded-xl border border-[#1f2d3e] bg-black p-2">
-          {quadSlots.map((slot) => {
-            const hasImg = !!quadImages[slot.id];
-            const isActive = activeSlot === slot.id;
+        {/* 2x2 Grid of standard projections */}
+        <div className="grid grid-cols-2 gap-2 flex-1 min-h-[460px]">
+          {slots.map((s) => {
+            const isSelected = selectedSlot === s.id;
             return (
               <div
-                key={slot.id}
-                onClick={() => setActiveSlot(slot.id)}
-                className={`group relative flex cursor-pointer flex-col items-center justify-center overflow-hidden rounded-lg border transition-all ${
-                  isActive
-                    ? "border-[#38bdf8] shadow-[0_0_12px_rgba(56,189,248,0.35)]"
-                    : "border-[#1e293b] hover:border-[#334155]"
-                } bg-[#060a12]`}
+                key={s.id}
+                onClick={() => setSelectedSlot(s.id)}
+                className={`relative flex flex-col items-center justify-center rounded-xl border transition-all cursor-pointer overflow-hidden bg-black/90 ${
+                  isSelected
+                    ? "border-[#f472b6] ring-1 ring-[#f472b6]/60 shadow-[0_0_12px_rgba(244,114,182,0.25)]"
+                    : "border-[#1e2d3f] hover:border-[#385170]"
+                }`}
               >
                 {/* Slot Badge */}
-                <span className="absolute left-2 top-2 z-10 rounded border border-white/10 bg-black/75 px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-white backdrop-blur">
-                  {slot.label}
-                </span>
+                <div className="absolute top-2 left-2 z-10 flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#0a1017]/85 border border-[#24354a] text-[10px] font-bold font-mono">
+                  <span className={isSelected ? "text-[#f472b6]" : "text-[#7dd3fc]"}>
+                    {s.label}
+                  </span>
+                  <span className="text-[#566b82] text-[9px] hidden sm:inline">({s.side})</span>
+                </div>
 
-                {hasImg ? (
+                {primaryImage ? (
                   <img
-                    src={quadImages[slot.id]}
-                    alt={slot.sub}
-                    className="h-full w-full object-contain"
+                    src={primaryImage}
+                    alt={s.full}
+                    className="h-full w-full object-contain p-1"
                   />
+                ) : run.running ? (
+                  <div className="flex flex-col items-center gap-1.5 text-[11px] text-[#7dd3fc]">
+                    <Loader2 className="h-4 w-4 animate-spin text-[#f472b6]" />
+                    <span>Processing {s.label}…</span>
+                  </div>
                 ) : (
-                  <div className="flex flex-col items-center gap-1.5 p-3 text-center text-[#475569]">
-                    <Droplets className="h-5 w-5 opacity-40" />
-                    <span className="text-[10.5px] font-semibold">{slot.label}</span>
-                    <span className="text-[8.5px] text-[#475569]">{slot.sub}</span>
-                    <span className="mt-1 rounded bg-[#1e293b] px-2 py-0.5 text-[8px] text-[#94a3b8]">
-                      خالی · انتخاب برای اجرا
-                    </span>
+                  <div className="flex flex-col items-center gap-1 text-[#465a70] p-4 text-center">
+                    <Droplets className="h-6 w-6 opacity-40 text-[#f472b6]" />
+                    <span className="text-[10px] font-semibold text-[#8fa3b8]">{s.full}</span>
+                    <span className="text-[9px] text-[#566b82]">Click or drop PACS slice</span>
                   </div>
                 )}
               </div>
@@ -1222,7 +1211,7 @@ function MammoSuite({ run }: { run: EngineRunState }) {
         aria-label="Triage verdict and detailed report"
       >
         {run.error && <ErrorBanner error={run.error} />}
-        {run.running && <RunningBar label="Running ResNet-50 on selected view…" accent={meta.accent} />}
+        {run.running && <RunningBar label="Running ResNet-50 + measuring image metrics…" accent={meta.accent} />}
 
         {res && top ? (
           <>
@@ -1250,7 +1239,7 @@ function MammoSuite({ run }: { run: EngineRunState }) {
                 </span>
               </div>
               <div className="min-w-0">
-                <p className="text-[10px] font-bold tracking-[0.2em] text-[#8fa3b8]">TRIAGE VERDICT ({activeSlot})</p>
+                <p className="text-[10px] font-bold tracking-[0.2em] text-[#8fa3b8]">TRIAGE VERDICT</p>
                 <p className="truncate text-[20px] font-bold" style={{ color: verdictColor }}>
                   {verdictLabel}
                 </p>
@@ -1296,7 +1285,7 @@ function MammoSuite({ run }: { run: EngineRunState }) {
             {m?.segmentation_ok && (
               <div>
                 <p className="mb-1.5 text-[11px] font-bold tracking-widest" style={{ color: meta.accent }}>
-                  MEASURED IMAGE METRICS · متریک‌های نمای {activeSlot}
+                  MEASURED IMAGE METRICS · متریک‌های اندازه‌گیری‌شده
                 </p>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                   {metricCards.map((c) => (
@@ -1304,14 +1293,11 @@ function MammoSuite({ run }: { run: EngineRunState }) {
                       <p className="text-[9px] font-semibold uppercase tracking-wider text-[#5a6e82]">
                         {c.k}
                       </p>
-                      <p
-                        className="font-mono text-[14px] font-bold"
-                        style={{ color: c.tone ?? "#c3cedb" }}
-                      >
+                      <p className="mt-0.5 font-mono text-[13px] font-bold text-[#e1e9f0]" style={{ color: c.tone }}>
                         {c.v}
                       </p>
                       {c.note && (
-                        <p className="mt-0.5 truncate text-[8.5px] text-[#5a6e82]" title={c.note}>
+                        <p className="truncate text-[9px] text-[#8fa3b8]" title={c.note}>
                           {c.note}
                         </p>
                       )}
@@ -1342,5 +1328,820 @@ function MammoSuite({ run }: { run: EngineRunState }) {
   );
 }
 
+/* ================= 5. 3D CT — volume theater layout ================= */
 
+function VolumeTheater({ run }: { run: EngineRunState }) {
+  const meta = MODULES[4];
+  const r = run.result as Ct3dResult | null;
+  const res = r && r.engine === "ct3d" ? r : null;
 
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
+      {run.error && <ErrorBanner error={run.error} />}
+      {run.running && (
+        <RunningBar
+          label="Building 3D volume from DICOM slices + ray-casting…"
+          accent={meta.accent}
+        />
+      )}
+
+      {!res ? (
+        !run.running &&
+        !run.error && (
+          <EmptyDrop
+            accent={meta.accent}
+            icon={Boxes}
+            line="Load a CT series to enter the volume theater"
+            hint="Upload one or more CT DICOM slices (multi-select), or press the bundled sample series. MPR planes and the volume render are computed live from real voxel data."
+          />
+        )
+      ) : (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          className="flex min-h-0 flex-1 flex-col gap-3 xl:flex-row"
+        >
+          {/* theater main view */}
+          <section
+            className="scroll-dark min-h-0 flex-1 overflow-y-auto rounded-2xl border border-[#a78bfa]/25 bg-[#0d1220] p-3"
+            aria-label="3D CT interactive view"
+          >
+            <Ct3dStudioView result={res} />
+          </section>
+
+          {/* volume stats sidebar */}
+          <aside
+            className="flex shrink-0 flex-col gap-2.5 rounded-2xl border border-[#253548] bg-[#0d1622] p-3 xl:w-[250px]"
+            aria-label="Volume statistics"
+          >
+            <p className="text-[11px] font-bold tracking-widest text-[#a78bfa]">VOLUME</p>
+            <dl className="grid grid-cols-2 gap-2 text-[11px] xl:grid-cols-1">
+              {[
+                ["Patient", String(res.meta.patient_name ?? "sample series")],
+                ["Series", String(res.meta.series_desc ?? "CT")],
+                ["Slices", `${res.stats.slices}`],
+                ["Voxels", `${(res.stats.voxels / 1e6).toFixed(2)} M`],
+                ["Spacing", `${res.stats.spacing_mm.join("×")} mm`],
+                ["HU range", `${res.stats.hu_min} … ${res.stats.hu_max}`],
+                ["HU mean", `${res.stats.hu_mean}`],
+                ["Body volume", `${res.stats.body_volume_ml} ml`],
+              ].map(([k, v]) => (
+                <div key={k} className="flex items-baseline justify-between gap-2 rounded-lg bg-[#182430] px-2.5 py-1.5">
+                  <dt className="text-[9.5px] uppercase tracking-wider text-[#5a6e82]">{k}</dt>
+                  <dd className="truncate font-mono text-[11px] text-[#c3cedb]">{v}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="mt-auto space-y-1.5 text-[9.5px] leading-relaxed text-[#5a6e82]">
+              <p>
+                {res.used_sample
+                  ? "Bundled sample CT series (synthetic phantom)."
+                  : `Uploaded series · ${res.meta.slice_count_acquired ?? res.stats.slices} slices acquired.`}
+              </p>
+              <p>
+                MPR + ray-cast DVR computed with numpy/scipy on the real voxel grid. Gaps render as
+                air — never fabricated.
+              </p>
+            </div>
+          </aside>
+        </motion.div>
+      )}
+    </div>
+  );
+}
+
+/* ================ 6. REPORT — report desk layout ==================== */
+
+interface ReportDeskProps {
+  results: Partial<Record<EngineId, EngineResult>>;
+}
+
+function ReportDesk({ results }: ReportDeskProps) {
+  const meta = MODULES[5];
+  const [patientName, setPatientName] = useState("");
+  const [patientId, setPatientId] = useState("");
+  const [indication, setIndication] = useState("");
+  const [impression, setImpression] = useState("");
+
+  const rows = useMemo(() => {
+    const out: { module: string; text: string; accent: string }[] = [];
+    const fr = results.fracture as FractureResult | undefined;
+    if (fr && fr.engine === "fracture") {
+      out.push({
+        module: "Fracture Detection",
+        accent: MODULES[0].accent,
+        text:
+          fr.findings_count === 0
+            ? `No fracture pattern above conf ≥ ${fr.conf_threshold} (${fr.elapsed_ms} ms).`
+            : `${fr.findings_count} suspicious region(s): ${fr.findings
+                .map((f) => `[${f.box.join(",")}] ${(f.conf * 100).toFixed(1)}%`)
+                .join(" · ")} (${fr.elapsed_ms} ms).`,
+      });
+    }
+    const ch = results.chest18 as Chest18Result | undefined;
+    if (ch && ch.engine === "chest18") {
+      const pos = ch.findings.filter((f) => f.is_positive);
+      out.push({
+        module: "Lung Screen (18)",
+        accent: MODULES[2].accent,
+        text:
+          pos.length === 0
+            ? `No pathology crossed its calibrated threshold (${ch.elapsed_ms} ms).`
+            : `Positive: ${pos.map((f) => `${f.fa} (${(f.score * 100).toFixed(1)}%)`).join(" · ")} (${ch.elapsed_ms} ms).`,
+      });
+    }
+    const mm = results.mammography as MammoResult | undefined;
+    if (mm && mm.engine === "mammography") {
+      const top = Object.entries(mm.probabilities).sort((a, b) => b[1] - a[1])[0];
+      const dens = mm.metrics?.density_category
+        ? ` · density ${mm.metrics.density_category} (${Math.round((mm.metrics.dense_fraction ?? 0) * 100)}%)`
+        : "";
+      out.push({
+        module: "Mammography AI",
+        accent: MODULES[3].accent,
+        text: `${top[0]} ${ (top[1] * 100).toFixed(1)}%${dens} — see detailed report below (${mm.elapsed_ms} ms). BI-RADS assigned by radiologist.`,
+      });
+    }
+    const bn = results["bone-suppression"] as BoneResult | undefined;
+    if (bn && bn.engine === "bone-suppression") {
+      const ident = bn.metrics?.identity_pass ? "identity verified" : "identity FAILED";
+      out.push({
+        module: "Bone Suppression",
+        accent: MODULES[1].accent,
+        text: `4-tissue decomposition produced in ${bn.elapsed_ms} ms (soft/bone/lung/non-lung; ${ident}).`,
+      });
+    }
+    const ct = results.ct3d as Ct3dResult | undefined;
+    if (ct && ct.engine === "ct3d") {
+      out.push({
+        module: "3D CT Studio",
+        accent: MODULES[4].accent,
+        text: `Volume ${ct.stats.slices} slices, ${(ct.stats.voxels / 1e6).toFixed(1)}M voxels, HU ${ct.stats.hu_min}…${ct.stats.hu_max}. MPR + VR rendered — full output exportable from the studio.`,
+      });
+    }
+    return out;
+  }, [results]);
+
+  /* detailed bilingual reports from every engine that produced one */
+  const detailed = useMemo(() => {
+    const out: { module: string; accent: string; report: NonNullable<EngineResult["report"]> }[] = [];
+    const fr = results.fracture as FractureResult | undefined;
+    if (fr?.report) out.push({ module: "Fracture Detection", accent: MODULES[0].accent, report: fr.report });
+    const ch = results.chest18 as Chest18Result | undefined;
+    if (ch?.report) out.push({ module: "Lung Screen (18)", accent: MODULES[2].accent, report: ch.report });
+    const mm = results.mammography as MammoResult | undefined;
+    if (mm?.report) out.push({ module: "Mammography AI", accent: MODULES[3].accent, report: mm.report });
+    const bn = results["bone-suppression"] as BoneResult | undefined;
+    if (bn?.report) out.push({ module: "Bone Suppression", accent: MODULES[1].accent, report: bn.report });
+    const ct = results.ct3d as Ct3dResult | undefined;
+    if (ct?.report) out.push({ module: "3D CT Studio", accent: MODULES[4].accent, report: ct.report });
+    return out;
+  }, [results]);
+
+  const printReport = useCallback(() => {
+    const w = window.open("", "_blank", "width=780,height=900");
+    if (!w) return;
+    const esc = (s: string) =>
+      s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const detailHtml = detailed
+      .map(
+        (d) =>
+          `<div class="module"><h2>${esc(d.module)}</h2>${d.report.sections
+            .map(
+              (s) =>
+                `<div class="sec"><h3>${esc(s.title_en)} — ${esc(s.title_fa)}</h3>` +
+                `<p dir="rtl" lang="fa">${esc(s.body_fa)}</p>` +
+                `<p class="en">${esc(s.body_en)}</p></div>`
+            )
+            .join("")}${
+            d.report.disclaimer_en
+              ? `<p class="foot">${esc(d.report.disclaimer_en)}</p>`
+              : ""
+          }</div>`
+      )
+      .join("");
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8">
+<title>Boali Radiology Report</title>
+<style>
+  body{font-family:Georgia,'Times New Roman',serif;max-width:720px;margin:32px auto;color:#111;padding:0 24px}
+  h1{font-size:20px;border-bottom:2px solid #111;padding-bottom:8px;letter-spacing:.04em}
+  .sub{color:#555;font-size:12px;margin:2px 0 20px}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin:12px 0}
+  td,th{border:1px solid #999;padding:6px 9px;text-align:left;vertical-align:top}
+  th{background:#f2f2f2;width:170px}
+  .findings td:first-child{font-weight:bold}
+  .module{border:1px solid #999;padding:14px;margin:16px 0}
+  .module h2{font-size:15px;margin:0 0 8px;border-bottom:1px solid #bbb;padding-bottom:4px}
+  .sec{margin:10px 0}
+  .sec h3{font-size:12.5px;margin:0 0 3px}
+  .sec p{margin:0 0 6px;font-size:12.5px;line-height:1.8}
+  .sec p.en{color:#444;font-size:11.5px;border-top:1px dotted #bbb;padding-top:4px}
+  .impression{border:1px solid #999;padding:12px;font-size:13px;white-space:pre-wrap;margin-top:12px}
+  .foot{margin-top:26px;color:#777;font-size:10.5px;border-top:1px solid #bbb;padding-top:8px}
+</style></head><body>
+<h1>BOALI RADIOLOGY SUITE — AI FINDINGS REPORT</h1>
+<p class="sub">Research / education use — not a diagnostic device. All values computed live by boali-engine.</p>
+<table>
+<tr><th>Patient name</th><td>${esc(patientName || "—")}</td></tr>
+<tr><th>Patient ID</th><td>${esc(patientId || "—")}</td></tr>
+<tr><th>Indication</th><td>${esc(indication || "—")}</td></tr>
+<tr><th>Date</th><td>${new Date().toLocaleString()}</td></tr>
+</table>
+${
+  rows.length > 0
+    ? `<table class="findings">${rows
+        .map(
+          (r) =>
+            `<tr><td>${esc(r.module)}</td><td>${esc(r.text)}</td></tr>`
+        )
+        .join("")}</table>`
+    : "<p>No engine results recorded in this session yet — run a module first.</p>"
+}
+${detailHtml}
+${impression.trim() ? `<div class="impression"><b>Impression (radiologist)</b><br/>${esc(impression)}</div>` : ""}
+<div class="foot">Generated by Boali Radiology Suite · engines ported verbatim from boali-radiology-suite · detailed sections are bilingual (English / فارسی).</div>
+<script>window.print()</script>
+</body></html>`);
+    w.document.close();
+  }, [rows, detailed, patientName, patientId, indication, impression]);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 lg:flex-row">
+      {/* left: patient form */}
+      <section
+        className="flex shrink-0 flex-col gap-2.5 rounded-2xl border border-[#253548] bg-[#0d1622] p-3 lg:w-[320px]"
+        aria-label="Report demographics"
+      >
+        <p className="text-[11px] font-bold tracking-widest" style={{ color: meta.accent }}>
+          DEMOGRAPHICS
+        </p>
+        {(
+          [
+            ["Patient name", patientName, setPatientName, "e.g. Sara Ahmadi"],
+            ["Patient ID", patientId, setPatientId, "e.g. MRN-10238"],
+            ["Indication", indication, setIndication, "e.g. screening"],
+          ] as const
+        ).map(([label, val, set, ph]) => (
+          <label key={label} className="block">
+            <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-[#5a6e82]">
+              {label}
+            </span>
+            <input
+              value={val}
+              onChange={(e) => set(e.target.value)}
+              placeholder={ph}
+              aria-label={label}
+              className="h-9 w-full rounded-xl border border-[#253548] bg-[#141e2a] px-3 text-[12.5px] text-[#e8eef5] placeholder:text-[#3d4f63] focus:border-[#facc15]/50 focus:outline-none"
+            />
+          </label>
+        ))}
+        <label className="block">
+          <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-[#5a6e82]">
+            Impression (radiologist)
+          </span>
+          <textarea
+            value={impression}
+            onChange={(e) => setImpression(e.target.value)}
+            rows={5}
+            aria-label="Impression"
+            placeholder="Free-text impression — never auto-generated."
+            className="scroll-dark w-full resize-none rounded-xl border border-[#253548] bg-[#141e2a] p-2.5 text-[12px] leading-relaxed text-[#e8eef5] placeholder:text-[#3d4f63] focus:border-[#facc15]/50 focus:outline-none"
+          />
+        </label>
+        <button
+          type="button"
+          onClick={printReport}
+          className="mt-auto flex h-10 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#facc15] to-[#eab308] text-[12.5px] font-bold text-[#221c03] transition-all hover:brightness-110 active:scale-[0.98]"
+        >
+          <Printer className="h-4 w-4" aria-hidden="true" />
+          Print / Save as PDF
+        </button>
+      </section>
+
+      {/* right: aggregated engine findings */}
+      <section
+        className="flex min-h-0 flex-col gap-2.5 rounded-2xl border border-[#253548] bg-[#0d1622] p-3 lg:flex-1"
+        aria-label="Aggregated engine findings"
+      >
+        <p className="text-[11px] font-bold tracking-widest" style={{ color: meta.accent }}>
+          ENGINE FINDINGS THIS SESSION
+        </p>
+        <div className="scroll-dark min-h-0 flex-1 space-y-2 overflow-y-auto pr-1" aria-live="polite">
+          {rows.length === 0 ? (
+            <EmptyDrop
+              accent={meta.accent}
+              icon={ClipboardList}
+              line="No engine results recorded yet"
+              hint="Run an analysis in any module (fracture, lung screen, mammography, bone suppression or 3D CT) — its real output is aggregated here automatically, then print the report."
+            />
+          ) : (
+            rows.map((r, i) => (
+              <motion.div
+                key={r.module}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.05 * i }}
+                className="rounded-xl border p-3"
+                style={{ borderColor: `${r.accent}30`, background: `${r.accent}0a` }}
+              >
+                <p className="flex items-center gap-2 text-[12px] font-bold" style={{ color: r.accent }}>
+                  {r.module}
+                </p>
+                <p className="mt-1 text-[11.5px] leading-relaxed text-[#c3cedb]">{r.text}</p>
+              </motion.div>
+            ))
+          )}
+
+          {/* detailed bilingual reports per engine */}
+          {detailed.length > 0 && (
+            <div className="mt-1 space-y-3">
+              {detailed.map((d) => (
+                <div key={d.module}>
+                  <p className="mb-1 text-[11px] font-bold tracking-widest" style={{ color: d.accent }}>
+                    {d.module.toUpperCase()} — DETAILED REPORT
+                  </p>
+                  <EngineReportView report={d.report} accent={d.accent} compact />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <p className="text-[9.5px] leading-relaxed text-[#5a6e82]">
+          Only findings actually computed by the engines during this session appear here — the
+          report never invents content.
+        </p>
+      </section>
+    </div>
+  );
+}
+
+/* ================ 7. QA — validation lab layout ==================== */
+
+function QaRoom() {
+  const meta = MODULES[6];
+  const [running, setRunning] = useState(false);
+  const [includeBone, setIncludeBone] = useState(true);
+  const [result, setResult] = useState<QaSelftestResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  /* live free-RAM from the bone engine status (auto-skip when critical) */
+  const [boneRam, setBoneRam] = useState<{ free?: number; min?: number }>({});
+
+  useEffect(() => {
+    let alive = true;
+    const poll = async () => {
+      const s = await fetchEngineStatus();
+      if (!alive) return;
+      const b = s?.engines.find((e) => e.engine === "bone-suppression");
+      if (b) setBoneRam({ free: b.free_ram_mb, min: b.min_free_ram_mb });
+    };
+    void poll();
+    const t = setInterval(poll, 10000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, []);
+
+  const ramLow =
+    boneRam.free != null && boneRam.min != null && boneRam.free < boneRam.min;
+  const boneAllowed = includeBone && !ramLow;
+
+  const start = useCallback(async () => {
+    setRunning(true);
+    setError(null);
+    setResult(null);
+    try {
+      const r = await runQaSelftest(boneAllowed);
+      setResult(r);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRunning(false);
+    }
+  }, [boneAllowed]);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
+      {/* intro panel */}
+      <section
+        className="shrink-0 rounded-2xl border p-4"
+        style={{ borderColor: `${meta.accent}30`, background: meta.accentSoft }}
+        aria-label="Validation suite description"
+      >
+        <div className="flex flex-wrap items-start gap-4">
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] font-bold tracking-widest" style={{ color: meta.accent }}>
+              صحت‌سنجی · INVARIANT SELF-TEST
+            </p>
+            <p className="mt-1.5 text-[12.5px] leading-relaxed text-[#c3cedb]">
+              Runs every ready engine on its bundled sample and verifies the invariants a
+              trustworthy inference service must hold: deterministic output (same input →
+              identical result), valid ranges (probabilities in [0,1], boxes inside the
+              image), internal consistency (probability sum = 1, threshold flags, the bone
+              decomposition additive identity <span className="font-mono">soft + bone = input</span>)
+              and complete payloads (images + report sections).
+            </p>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-[#8fa3b8]" dir="rtl" lang="fa">
+              هر موتور روی نمونه داخلی خود اجرا و ناورداهای اعتماد بررسی می‌شود: قطعیت خروجی،
+              اعتبار بازه‌ها، سازگاری داخلی و کامل بودن خروجی‌ها. هیچ عددی جعل نمی‌شود — موارد
+              ردشده دلیل واقعی خود را نشان می‌دهند.
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-col items-stretch gap-2">
+            <label
+              className={`flex items-center gap-2 text-[11px] ${
+                ramLow ? "text-[#5a6e82]" : "text-[#a9bccd]"
+              }`}
+              title={
+                ramLow
+                  ? `Only ${boneRam.free} MB RAM free (needs ${boneRam.min} MB) — the suppression traces would be skipped`
+                  : undefined
+              }
+            >
+              <input
+                type="checkbox"
+                checked={includeBone}
+                onChange={(e) => setIncludeBone(e.target.checked)}
+                className="h-4 w-4 accent-[#4ade80]"
+                disabled={running}
+              />
+              include bone suppression (+20 s)
+              {ramLow && (
+                <span className="rounded-full bg-[#eab308]/10 px-2 py-0.5 text-[9px] font-semibold text-[#e3c76a]">
+                  low RAM ({boneRam.free} MB) — will skip
+                </span>
+              )}
+            </label>
+            <button
+              type="button"
+              onClick={() => void start()}
+              disabled={running}
+              className={`flex h-10 items-center justify-center gap-2 rounded-xl px-5 text-[13px] font-bold transition-all ${
+                running
+                  ? "cursor-wait bg-[#223046] text-[#5a6e82]"
+                  : "bg-gradient-to-r from-[#4ade80] to-[#22c55e] text-[#06210f] hover:brightness-110 active:scale-[0.98]"
+              }`}
+            >
+              {running ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  Running suite… (1–3 min)
+                </>
+              ) : (
+                <>
+                  <Play className="h-4 w-4" aria-hidden="true" />
+                  Run self-test · اجرای صحت‌سنجی
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {error && <ErrorBanner error={error} />}
+
+      {running && (
+        <RunningBar
+          label="Running real inference on all engines sequentially (RAM-safe order)…"
+          accent={meta.accent}
+        />
+      )}
+
+      {/* results */}
+      {result && !running && (
+        <div className="scroll-dark flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pr-1" aria-live="polite">
+          {/* summary banner */}
+          <div
+            className={`flex flex-wrap items-center gap-x-4 gap-y-1 rounded-2xl border p-3 ${
+              result.summary.all_passed
+                ? "border-[#22c55e]/40 bg-[#22c55e]/10"
+                : "border-[#f87171]/40 bg-[#f87171]/10"
+            }`}
+          >
+            <span
+              className={`text-[18px] font-bold ${
+                result.summary.all_passed ? "text-[#4ade80]" : "text-[#f87171]"
+              }`}
+            >
+              {result.summary.all_passed
+                ? "ALL CHECKS PASSED · همه بررسی‌ها موفق"
+                : `${result.summary.checks_failed} CHECK(S) FAILED`}
+            </span>
+            <span className="font-mono text-[12px] text-[#c3cedb]">
+              {result.summary.checks_passed}/{result.summary.checks_total - (result.summary.checks_skipped ?? 0)} checks
+              {result.summary.checks_skipped ? ` · ${result.summary.checks_skipped} skipped` : ""} ·{" "}
+              {(result.elapsed_ms / 1000).toFixed(1)} s · {result.started_at}
+            </span>
+          </div>
+
+          {/* per-engine result cards */}
+          {result.engines.map((e, i) => {
+            const real = e.checks.filter((c) => !c.skipped);
+            const passed = real.filter((c) => c.pass).length;
+            const skipped = e.checks.length - real.length;
+            const allOk = passed === real.length;
+            return (
+              <motion.section
+                key={e.engine}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: Math.min(i * 0.05, 0.3) }}
+                className="rounded-2xl border border-[#253548] bg-[#0d1622] p-3"
+                aria-label={`Validation results for ${e.engine}`}
+              >
+                <div className="mb-2 flex flex-wrap items-center gap-2">
+                  <ShieldCheck
+                    className={`h-4 w-4 ${allOk ? "text-[#4ade80]" : "text-[#f87171]"}`}
+                    aria-hidden="true"
+                  />
+                  <p className="text-[13px] font-bold text-[#e8eef5]">{e.name}</p>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      allOk
+                        ? "bg-[#22c55e]/15 text-[#4ade80]"
+                        : "bg-[#f87171]/15 text-[#f87171]"
+                    }`}
+                  >
+                    {passed}/{real.length}
+                    {skipped > 0 ? ` · ${skipped} skipped` : ""}
+                  </span>
+                  {e.elapsed_ms != null && (
+                    <span className="font-mono text-[10px] text-[#5a6e82]">
+                      {e.elapsed_ms} ms
+                    </span>
+                  )}
+                  {e.detail && (
+                    <span className="ml-auto truncate font-mono text-[9.5px] text-[#5a6e82]">
+                      {e.detail}
+                    </span>
+                  )}
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[560px] border-collapse text-[11px]">
+                    <thead>
+                      <tr className="text-left text-[9.5px] uppercase tracking-wider text-[#5a6e82]">
+                        <th className="border-b border-[#223046] px-2 py-1.5">check</th>
+                        <th className="border-b border-[#223046] px-2 py-1.5">expected</th>
+                        <th className="border-b border-[#223046] px-2 py-1.5">measured</th>
+                        <th className="border-b border-[#223046] px-2 py-1.5 text-right">result</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {e.checks.map((c) => (
+                        <tr
+                          key={c.name}
+                          className={c.pass ? "" : "bg-[#f87171]/5"}
+                        >
+                          <td className="border-b border-[#1a2735] px-2 py-1.5 font-medium text-[#c3cedb]">
+                            {c.name}
+                          </td>
+                          <td className="border-b border-[#1a2735] px-2 py-1.5 font-mono text-[10px] text-[#8fa3b8]">
+                            {c.expected}
+                          </td>
+                          <td className="border-b border-[#1a2735] px-2 py-1.5 font-mono text-[10px] text-[#a9bccd]">
+                            {c.measured}
+                          </td>
+                          <td className="border-b border-[#1a2735] px-2 py-1.5 text-right">
+                            <span
+                              className={`font-bold ${
+                                c.skipped
+                                  ? "text-[#8fa3b8]"
+                                  : c.pass
+                                    ? "text-[#4ade80]"
+                                    : "text-[#f87171]"
+                              }`}
+                            >
+                              {c.skipped ? "SKIP —" : c.pass ? "PASS ✓" : "FAIL ✗"}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </motion.section>
+            );
+          })}
+
+          <p className="shrink-0 text-[10px] leading-relaxed text-[#5a6e82]">{result.note}</p>
+        </div>
+      )}
+
+      {!result && !running && !error && (
+        <EmptyDrop
+          accent={meta.accent}
+          icon={ShieldCheck}
+          line="Run the invariant self-test to validate every module"
+          hint="Determinism, ranges, consistency, payload completeness and the bone-decomposition additive identity — measured on real model outputs, never assumed."
+        />
+      )}
+    </div>
+  );
+}
+
+/* ===================== public entry component ======================= */
+
+interface ModuleWorkspaceProps {
+  moduleId: LauncherModuleId;
+  onBack: () => void;
+  onSwitchModule: (id: LauncherModuleId) => void;
+  onOpenWorkstation?: () => void;
+  onResult: (engineId: EngineId, result: EngineResult) => void;
+  results: Partial<Record<EngineId, EngineResult>>;
+  /** a study downloaded through the MedalPACS bridge, handed to its
+   *  dedicated module room (MG → mammo, CT → studio, DX → fracture) */
+  pacsStudy?: PacsPendingStudy | null;
+}
+
+/* ------------------------------------------------------------------ */
+/*  PACS study strip — the real study downloaded from the hospital     */
+/*  PACS, ready to run through this module's real engine               */
+/* ------------------------------------------------------------------ */
+
+function PacsStudyBar({
+  study,
+  moduleId,
+  loading,
+  onRunFile,
+  onRunSeries,
+}: {
+  study: PacsPendingStudy;
+  moduleId: LauncherModuleId;
+  loading: boolean;
+  onRunFile: (f: File) => void;
+  onRunSeries: () => void;
+}) {
+  const isCt = moduleId === "studio";
+  const isTarget = studyTargetModule(study) === moduleId;
+  return (
+    <div
+      className="shrink-0 border-b border-[#16323f] bg-[#0c1a22] px-4 py-2.5"
+      role="region"
+      aria-label="PACS study"
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <span className="flex h-7 items-center gap-1.5 rounded-full bg-[#123c2b] px-2.5 text-[10.5px] font-bold text-[#4ade80]">
+          <Database className="h-3.5 w-3.5" aria-hidden="true" />
+          PACS
+        </span>
+        <span dir="rtl" className="text-[11.5px] font-semibold text-[#c3d3e2]">
+          {study.pname ?? "بیمار"}
+        </span>
+        <span className="rounded bg-[#223046] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#a9bccd]">
+          {study.modality || "?"}
+        </span>
+        <span className="font-mono text-[9.5px] text-[#5a6e82]">PID {study.pid}</span>
+        <span dir="rtl" className="text-[10px] text-[#5a6e82]">
+          {study.files.length} فایل دایکام از پکس بیمارستان
+        </span>
+        <span className="ml-auto" />
+        {isCt ? (
+          <button
+            type="button"
+            disabled={loading || study.files.length === 0}
+            onClick={onRunSeries}
+            className="flex h-7 items-center gap-1.5 rounded-lg px-3 text-[11px] font-semibold transition-all enabled:hover:brightness-110 disabled:opacity-50"
+            style={{ background: "#2dd4bf", color: "#08211d" }}
+          >
+            {loading ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Play className="h-3 w-3" aria-hidden="true" />
+            )}
+            ساخت حجم از سری PACS
+          </button>
+        ) : (
+          <span className="text-[10px] text-[#5a6e82]">
+            {isTarget ? "auto-run شروع شد — فایل دیگر را انتخاب کنید:" : "فایل را برای تحلیل انتخاب کنید:"}
+          </span>
+        )}
+      </div>
+      {!isCt && (
+        <div className="scroll-dark mt-2 flex gap-1.5 overflow-x-auto pb-0.5">
+          {study.files.map((f) => (
+            <button
+              key={f.name}
+              type="button"
+              disabled={loading}
+              onClick={() => void (async () => {
+                const file = await fetchPacsDicomFile(study.sid, study.pid, f.name);
+                if (file) onRunFile(file);
+              })()}
+              className="flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-[#253548] bg-[#141e2a] px-2.5 font-mono text-[9.5px] text-[#8fa3b8] transition-colors enabled:hover:border-[#2dd4bf]/50 enabled:hover:text-white disabled:opacity-45"
+              title={f.name}
+            >
+              <Play className="h-2.5 w-2.5" aria-hidden="true" />
+              {f.name.split("/").pop()}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ModuleWorkspace({
+  moduleId,
+  onBack,
+  onSwitchModule,
+  onOpenWorkstation,
+  onResult,
+  results,
+  pacsStudy,
+}: ModuleWorkspaceProps) {
+  const meta = MODULES.find((m) => m.id === moduleId) ?? MODULES[0];
+  /* keyed remount per module so each room starts fresh */
+  const run = useEngineRun(meta, onResult);
+
+  /* ---- PACS hand-off: fetch the cached DICOM files and run them ---- */
+  const [pacsLoading, setPacsLoading] = useState(false);
+  const pacsLoadedFor = useRef<number | null>(null);
+  const loadPacsFiles = useCallback(
+    async (s: PacsPendingStudy): Promise<File[]> => {
+      setPacsLoading(true);
+      try {
+        const out: File[] = [];
+        for (const f of s.files.slice(0, 60)) {
+          const file = await fetchPacsDicomFile(s.sid, s.pid, f.name);
+          if (file) out.push(file);
+        }
+        return out;
+      } finally {
+        setPacsLoading(false);
+      }
+    },
+    []
+  );
+
+  const pacsOpenAt = pacsStudy?.openAt ?? null;
+  /* stable callbacks only — the `run` object itself is rebuilt on every
+   * render, so it must NOT be an effect dependency (the auto-run would
+   * be cancelled by the re-render that loadPacsFiles triggers). */
+  const { runFile, runCt3d } = run;
+  useEffect(() => {
+    if (!pacsStudy || pacsLoadedFor.current === pacsOpenAt) return;
+    /* the user's explicit choice (targetModule) wins over modality routing */
+    if (studyTargetModule(pacsStudy) !== moduleId) return;
+    if (moduleId === "report" || moduleId === "qa") return;
+    pacsLoadedFor.current = pacsOpenAt;
+    let cancelled = false;
+    void (async () => {
+      const files = await loadPacsFiles(pacsStudy);
+      if (cancelled || files.length === 0) return;
+      if (moduleId === "studio") runCt3d(files);
+      else runFile(files[0]);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pacsOpenAt, moduleId, pacsStudy, loadPacsFiles, runFile, runCt3d]);
+
+  const body =
+    meta.id === "report" ? (
+      <ReportDesk results={results} />
+    ) : meta.id === "qa" ? (
+      <QaRoom />
+    ) : (
+      <>
+        {meta.id === "fracture" && <FractureRoom run={run} />}
+        {meta.id === "bone" && <BoneLab run={run} />}
+        {meta.id === "chest18" && <LungConsole run={run} />}
+        {meta.id === "mammo" && <MammoSuite run={run} />}
+        {meta.id === "studio" && <VolumeTheater run={run} />}
+      </>
+    );
+
+  return (
+    <motion.div
+      key={meta.id}
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.3, ease: "easeOut" }}
+      className="flex min-h-0 flex-1 flex-col"
+    >
+      <ModuleShell
+        meta={meta}
+        run={run}
+        onBack={onBack}
+        onSwitchModule={onSwitchModule}
+        onOpenWorkstation={onOpenWorkstation}
+      >
+        {pacsStudy && meta.engineId && (
+          <PacsStudyBar
+            study={pacsStudy}
+            moduleId={moduleId}
+            loading={pacsLoading}
+            onRunFile={run.runFile}
+            onRunSeries={() => {
+              void (async () => {
+                const files = await loadPacsFiles(pacsStudy);
+                if (files.length > 0) run.runCt3d(files);
+              })();
+            }}
+          />
+        )}
+        {body}
+      </ModuleShell>
+    </motion.div>
+  );
+}
