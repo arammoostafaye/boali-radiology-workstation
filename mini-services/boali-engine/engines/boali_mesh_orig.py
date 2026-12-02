@@ -11,7 +11,12 @@ mode="iso" (پیش‌فرض): ایزوسطح مستقیم روی HU + توپرک
 import numpy as np
 import scipy.ndimage as ndi
 from scipy.sparse import csr_matrix, csgraph
-from skimage import measure
+try:
+    from skimage import measure
+    _SKIMAGE = True
+except Exception:
+    measure = None
+    _SKIMAGE = False
 
 try:
     import vtk
@@ -259,6 +264,8 @@ def extract_bone_mesh(vol_hu, spacing, hu_threshold=300.0, target_triangles=3000
     vol = ndi.gaussian_filter(vol, (sig / dz, sig / dy, sig / dx))
     say("حجم کراپ‌شده:", vol.shape, "spacing:", (round(dz, 3), dy, dx))
 
+    if not _SKIMAGE or measure is None:
+        raise RuntimeError("scikit-image is required for 3D mesh marching cubes")
     verts, faces, _, _ = measure.marching_cubes(vol, level=level, spacing=(dz, dy, dx), allow_degenerate=False)
     say("marching cubes:", len(faces), "مثلث")
     verts, faces = _drop_small_pieces(verts, faces, 200)

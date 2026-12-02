@@ -853,6 +853,40 @@ class Boali3DReconstructor:
             self._last_backend = "Painter fallback (low quality)"
             return self._render_mesh_painters(angle_deg, preset_key)
     
+    def render_cine_frames(self, num_frames=16, preset_key="BONE_TRAUMA", elevation_deg=10.0,
+                           progress_callback=None, threshold=None):
+        """A continuous 360-degree orbit series — frames returned in memory."""
+        angles = np.linspace(0, 360, num_frames, endpoint=False)
+        frames = []
+        for idx, ang in enumerate(angles):
+            frames.append(self.render_shaded_view(angle_deg=ang, elevation_deg=elevation_deg,
+                                                  preset_key=preset_key))
+            if progress_callback:
+                progress_callback(50 + int((idx / num_frames) * 48),
+                                  f"رندر فریم چرخشی {idx+1} از {num_frames} ({int(ang)}°)...")
+        if self._vtk_cache.get("render_window") is not None:
+            try:
+                self._vtk_cache["render_window"].Finalize()
+            except Exception:
+                pass
+            self._vtk_cache["render_window"] = None
+        return frames
+
+    def build_stl_bytes(self, preset_key="BONE_TRAUMA", threshold=None, target_triangles=300000):
+        """STL with real dimensions (mm) in patient (LPS) coordinates, returned as bytes."""
+        import tempfile
+        with tempfile.NamedTemporaryFile(suffix=".stl", delete=False) as tmp:
+            tmp_path = tmp.name
+        try:
+            self.export_stl(tmp_path, preset_key=preset_key, threshold=threshold, target_triangles=target_triangles)
+            with open(tmp_path, "rb") as fh:
+                return fh.read()
+        finally:
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
     def generate_full_360_cine(self, output_dir, num_frames=24, preset_key="BONE_TRAUMA", progress_callback=None):
         """تولید یک سری پیوسته ۳۶۰ درجه از تمام زوایای چرخش و ذخیره آنها."""
         os.makedirs(output_dir, exist_ok=True)
