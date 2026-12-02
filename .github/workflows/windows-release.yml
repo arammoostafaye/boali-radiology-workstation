@@ -4,7 +4,7 @@ name: Windows portable release
 # Release. The zip is COMPLETELY self-contained:
 #   - all model weights pre-assembled (no chunks)
 #   - the embedded CPython 3.12 runtime with PRE-INSTALLED site-packages
-#     (torch, torchvision, fastapi, ... - no pip, no bootstrap)
+#     (torch, torchvision, fastapi, vtk, scikit-image, ... - no pip, no bootstrap)
 #   - the Node.js 22 win-x64 runtime, extracted and ready
 #   - a PREBUILT PRODUCTION web app (next build -- standalone): the
 #     server starts in ~2 seconds on the target machine - no compile
@@ -112,7 +112,7 @@ jobs:
             --python-version 3.12 --only-binary=:all: \
             --target "${STAGE}/runtime/python/Lib/site-packages" \
             pip fastapi uvicorn python-multipart numpy \
-            opencv-python-headless Pillow pydicom scipy torch torchvision
+            opencv-python-headless Pillow pydicom scipy scikit-image vtk torch torchvision
 
           # ---- free runner disk before zipping ----
           rm -rf node_modules .next
