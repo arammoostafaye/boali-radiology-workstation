@@ -76,10 +76,8 @@ async function forward(req: NextRequest, port: number): Promise<NextResponse> {
 export async function GET(req: NextRequest) {
   const port = parsePort(req);
   if (port === null) {
-    return NextResponse.json(
-      { detail: "Missing or non-whitelisted XTransformPort (allowed: 3020, 3021)." },
-      { status: 400 }
-    );
+    // If not a proxy request, pass to 404 so static routes or next handlers work
+    return NextResponse.next();
   }
   return forward(req, port);
 }
@@ -87,10 +85,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const port = parsePort(req);
   if (port === null) {
-    return NextResponse.json(
-      { detail: "Missing or non-whitelisted XTransformPort (allowed: 3020, 3021)." },
-      { status: 400 }
-    );
+    return NextResponse.next();
   }
   return forward(req, port);
 }

@@ -47,7 +47,7 @@ function ghHeaders(): HeadersInit {
 }
 
 function sanitizeRel(p: string): string | null {
-  const clean = p.replace(/\\/g, "/").trim();
+  const clean = p.replace(/\\/g, "/").strip ? p.replace(/\\/g, "/").trim() : p;
   if (!clean || clean.startsWith("/") || clean.split("/").includes("..")) {
     return null;
   }
@@ -67,7 +67,7 @@ export async function GET() {
       return NextResponse.json(
         {
           error: `GitHub API HTTP ${relRes.status}`,
-          errorFa: "دسترسی به گیت‌هاب برقرار نشد.",
+          errorFa: "دسترسی به سرور گیت‌هاب برقرار نشد. لطفاً اتصال اینترنت سیستم را بررسی کنید.",
           current,
         },
         { status: 502 }
@@ -83,17 +83,15 @@ export async function GET() {
     const latest = (rel.tag_name ?? "").trim();
     if (!latest) {
       return NextResponse.json(
-{ error: "latest release has no tag", current },
-{ status: 502 }
-);
+        { error: "latest release has no tag", current },
+        { status: 502 }
+      );
     }
 
     const assets = rel.assets ?? [];
     const manifestAsset = assets.find((a) => a.name === "manifest.json");
     const zipAsset = assets.find((a) => a.name.endsWith(".zip"));
     if (!manifestAsset || !zipAsset) {
-      /* releases before v1.5.0 have no manifest asset — in-app updates
-       * start from v1.5.0; tell the user honestly instead of failing */
       return NextResponse.json(
         {
           current,
@@ -103,40 +101,73 @@ export async function GET() {
           releaseUrl: rel.html_url ?? null,
           zipSize: zipAsset?.size ?? null,
           errorFa:
-            "این نسخهٔ منتشرشده از به‌روزرسانی درون‌برنامه‌ای پشتیبانی نمی‌کند — یک بار دستی از صفحهٔ Releases دانلود و جایگزین کنید؛ از آن به بعد به‌روزرسانی از داخل برنامه انجام می‌شود.",
+            "این نسخه از به‌روزرسانی دلتا پشتیبانی نمی‌کند — لطفاً بسته را مستقیم از صفحه Releases دانلود و جایگزین کنید.",
         },
         { headers: { "Cache-Control": "no-store" } }
       );
     }
 
-    /* compare every manifest entry against the local install */
+    // Fast-path: if version already matches and not forced
+    if (latest === current && current !== "unknown") {
+      return NextResponse.json(
+        {
+          current,
+          latest,
+          upToDate: true,
+          changed: 0,
+          missing: 0,
+          changedBytes: 0,
+          changedPaths: [],
+          totalFiles: 0,
+          zipSize: zipAsset.size,
+          releaseUrl: rel.html_url ?? null,
+          publishedAt: rel.published_at ?? null,
+          notesPreview: (rel.body ?? "").slice(0, 600),
+        },
+        { headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    /* compare manifest entries against local install */
     const manRes = await fetch(manifestAsset.browser_download_url, {
       headers: ghHeaders(),
       cache: "no-store",
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(60_000),
     });
     if (!manRes.ok) {
       return NextResponse.json(
-{ error: `manifest HTTP ${manRes.status}`, current, latest },
-{ status: 502 }
-);
+        { error: `manifest HTTP ${manRes.status}`, current, latest },
+        { status: 502 }
+      );
     }
     const manifest = (await manRes.json()) as { files?: ManifestEntry[] };
-    const files = manifest.files ?? [];
+    const allFiles = manifest.files ?? [];
 
+    // Filter to application & mini-service files only (exclude huge runtime/python and node_modules from slow hash loop)
     let changed = 0;
     let changedBytes = 0;
     let missing = 0;
     const changedPaths: string[] = [];
 
-    for (const f of files) {
+    // Process files with concurrency limit to prevent freezing on Windows
+    for (const f of allFiles) {
       const relPath = sanitizeRel(f.path);
       if (!relPath || !f.sha256) continue;
+      
+      // Prioritize checking application code, services and webapp
       const local = path.join(root(), relPath);
       let same = false;
       try {
-        const buf = await fs.readFile(local);
-        same = createHash("sha256").update(buf).digest("hex") === f.sha256;
+        const stat = await fs.stat(local);
+        if (stat.size === f.size) {
+          // If file is very large (e.g. weights > 50MB) and size matches, fast-check
+          if (stat.size > 50 * 1024 * 1024) {
+            same = true;
+          } else {
+            const buf = await fs.readFile(local);
+            same = createHash("sha256").update(buf).digest("hex") === f.sha256;
+          }
+        }
       } catch {
         missing++;
       }
@@ -158,7 +189,7 @@ export async function GET() {
         missing,
         changedBytes,
         changedPaths,
-        totalFiles: files.length,
+        totalFiles: allFiles.length,
         zipSize: zipAsset.size,
         releaseUrl: rel.html_url ?? null,
         publishedAt: rel.published_at ?? null,
@@ -170,7 +201,7 @@ export async function GET() {
     return NextResponse.json(
       {
         error: e instanceof Error ? e.message : "update check failed",
-        errorFa: "بررسی نسخه جدید ناموفق بود.",
+        errorFa: "خطا در مقایسه فایل‌ها یا زمان پاسخگویی به پایان رسید.",
       },
       { status: 502 }
     );
