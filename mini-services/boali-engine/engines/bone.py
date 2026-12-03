@@ -126,7 +126,7 @@ def _run_phase(which: str, trace: str, in_npy: str, out_a: str, out_b: str) -> d
     curr_pythonpath = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = (SERVICE_ROOT + os.pathsep + curr_pythonpath) if curr_pythonpath else SERVICE_ROOT
     proc = subprocess.run(
-        [sys.executable, "-m", "engines._bone_phase", which, trace, in_npy, out_a, out_b],
+        [sys.executable, os.path.join(os.path.dirname(__file__), "_bone_phase.py"), which, trace, in_npy, out_a, out_b],
         capture_output=True, text=True, timeout=600, env=env, cwd=SERVICE_ROOT,
     )
     line = (proc.stdout.strip().splitlines() or ["{}"])[-1]
