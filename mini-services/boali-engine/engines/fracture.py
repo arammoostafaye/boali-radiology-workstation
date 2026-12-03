@@ -70,33 +70,9 @@ def _get_net():
     return _net
 
 
-def analyze(arr01: np.ndarray, conf_thresh: float = 0.08, use_clahe: bool = True) -> dict:
-    """arr01: float32 [0,1] grayscale. Returns findings + elapsed + annotated PNG.
-
-    Default conf 0.08 and NMS 0.40 are the desktop defaults
-    (BoneSuppression_Desktop.py:2806, 3838).
-    """
-    net = _get_net()
-    t0 = time.time()
-
-    # Verbatim from 3797-3810: display image -> gray -> optional CLAHE -> BGR
-    disp = np.clip(arr01, 0.0, 1.0)
-    gray = (disp * 255.0).round().astype(np.uint8)
-    if gray.ndim == 3:
-        gray = cv2.cvtColor(gray, cv2.COLOR_RGB2GRAY)
-    h, w = gray.shape[:2]
-
-    if use_clahe:
-        # Verbatim from 3805-3806: CLAHE clipLimit 2.5, tile 8x8
-        clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
-        enhanced_gray = clahe.apply(gray)
-    else:
-        enhanced_gray = gray
-
-    enhanced_bgr = cv2.cvtColor(enhanced_gray, cv2.COLOR_GRAY2BGR)
-
-    # Verbatim from 3813-3815: direct 640x640 blob, swapRB=True, 1/255
-    blob = cv2.dnn.blobFromImage(enhanced_bgr, 1.0 / 255.0, (640, 640), swapRB=True, crop=False)
+def _detect_boxes(net, bgr_img: np.ndarray, conf_thresh: float, offset_x: int = 0, offset_y: int = 0) -> tuple[list, list]:
+    h, w = bgr_img.shape[:2]
+    blob = cv2.dnn.blobFromImage(bgr_img, 1.0 / 255.0, (640, 640), swapRB=True, crop=False)
     net.setInput(blob)
     pred = net.forward()[0].T  # (8400, 5)
 
@@ -105,31 +81,76 @@ def analyze(arr01: np.ndarray, conf_thresh: float = 0.08, use_clahe: bool = True
     x_scale = w / 640.0
     y_scale = h / 640.0
 
-    # Verbatim from 3822-3836
     for row in pred:
         conf = float(row[4])
         if conf >= conf_thresh:
             cx, cy, bw, bh = row[:4]
-            x1 = int(round((cx - 0.5 * bw) * x_scale))
-            y1 = int(round((cy - 0.5 * bh) * y_scale))
+            x1 = int(round((cx - 0.5 * bw) * x_scale)) + offset_x
+            y1 = int(round((cy - 0.5 * bh) * y_scale)) + offset_y
             box_w = int(round(bw * x_scale))
             box_h = int(round(bh * y_scale))
-            x1 = max(0, min(w - 1, x1))
-            y1 = max(0, min(h - 1, y1))
-            box_w = min(w - x1, box_w)
-            box_h = min(h - y1, box_h)
             if box_w > 5 and box_h > 5:
                 boxes.append([x1, y1, box_w, box_h])
                 confidences.append(conf)
+    return boxes, confidences
 
-    # Verbatim from 3838
+
+def analyze(arr01: np.ndarray, conf_thresh: float = 0.08, use_clahe: bool = True) -> dict:
+    """arr01: float32 [0,1] grayscale. Returns findings + elapsed + annotated PNG.
+
+    Multi-scale detection: performs global analysis + anatomical ROI crop
+    to preserve slender long-bone cortical details (e.g. fibula/tibia shaft)
+    without squashing into an extreme aspect ratio.
+    """
+    net = _get_net()
+    t0 = time.time()
+
+    disp = np.clip(arr01, 0.0, 1.0)
+    gray = (disp * 255.0).round().astype(np.uint8)
+    if gray.ndim == 3:
+        gray = cv2.cvtColor(gray, cv2.COLOR_RGB2GRAY)
+    h, w = gray.shape[:2]
+
+    if use_clahe:
+        clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
+        enhanced_gray = clahe.apply(gray)
+    else:
+        enhanced_gray = gray
+
+    enhanced_bgr = cv2.cvtColor(enhanced_gray, cv2.COLOR_GRAY2BGR)
+
+    # 1. Global pass (standard YOLO)
+    boxes, confidences = _detect_boxes(net, enhanced_bgr, conf_thresh)
+
+    # 2. Slender / Long-bone Anatomical ROI pass:
+    # If the image has significant black/empty padding (common in extremity DICOMs),
+    # detect the active body contour to prevent horizontal distortion in 640x640 blob.
+    try:
+        mask = enhanced_gray > 20
+        if np.any(mask):
+            col_sums = np.sum(mask, axis=0)
+            cols = np.where(col_sums > 0.03 * h)[0]
+            if len(cols) > 0 and (cols[-1] - cols[0]) < 0.70 * w:
+                rx1 = max(0, cols[0] - 30)
+                rx2 = min(w, cols[-1] + 30)
+                roi_bgr = enhanced_bgr[:, rx1:rx2]
+                r_boxes, r_confs = _detect_boxes(net, roi_bgr, conf_thresh, offset_x=rx1)
+                boxes.extend(r_boxes)
+                confidences.extend(r_confs)
+    except Exception:
+        pass
+
+    # NMS across all candidates
     indices = cv2.dnn.NMSBoxes(boxes, confidences, conf_thresh, 0.40)
     findings: list[dict] = []
     if len(indices) > 0:
         for idx in indices:
             i = idx if isinstance(idx, (int, np.integer)) else idx[0]
             bx, by, bw, bh = boxes[i]
-            # Verbatim finding shape from 3844-3849
+            bx = max(0, min(w - 1, bx))
+            by = max(0, min(h - 1, by))
+            bw = min(w - bx, bw)
+            bh = min(h - by, bh)
             findings.append(
                 {
                     "box": (bx, by, bx + bw, by + bh),

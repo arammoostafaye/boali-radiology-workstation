@@ -22,6 +22,7 @@ import {
   Droplets,
   FileWarning,
   Loader2,
+  Maximize2,
   Minus,
   Play,
   Plus,
@@ -634,6 +635,7 @@ function EmptyDrop({
 function FractureRoom({ run }: { run: EngineRunState }) {
   const meta = MODULES[0];
   const [zoom, setZoom] = useState(1);
+  const [fullscreen, setFullscreen] = useState(false);
   const r = run.result as FractureResult | null;
   const res = r && r.engine === "fracture" ? r : null;
 
@@ -677,6 +679,20 @@ function FractureRoom({ run }: { run: EngineRunState }) {
               >
                 <Plus className="h-3 w-3" aria-hidden="true" />
               </button>
+              <button
+                type="button"
+                aria-label="Toggle full view"
+                onClick={() => setFullscreen((fs) => !fs)}
+                className={`flex h-6 items-center gap-1 rounded-md border px-1.5 text-[10px] font-semibold transition-colors ${
+                  fullscreen
+                    ? "border-[#22d3ee]/60 bg-[#16303c] text-[#7ee7f3]"
+                    : "border-[#253548] bg-[#141e2a] text-[#8fa3b8] hover:text-white"
+                }`}
+                title="نمایش متناسب با ابعاد استخوان بلند"
+              >
+                <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                <span className="hidden sm:inline">Fit</span>
+              </button>
             </span>
           )}
         </div>
@@ -689,7 +705,7 @@ function FractureRoom({ run }: { run: EngineRunState }) {
               src={res.annotated_image}
               alt="Radiograph with live YOLO fracture detections drawn as boxes"
               style={{ transform: `scale(${zoom})` }}
-              className="max-h-[min(62vh,640px)] w-auto max-w-full object-contain transition-transform duration-200"
+              className={`w-auto max-w-full object-contain transition-transform duration-200 ${fullscreen ? "max-h-[86vh]" : "max-h-[min(74vh,800px)]"}`}
             />
           ) : run.running ? (
             <div className="flex h-56 items-center gap-2.5 text-[12px] text-[#7dd3fc]" role="status">

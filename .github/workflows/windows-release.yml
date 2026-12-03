@@ -112,7 +112,7 @@ jobs:
             --python-version 3.12 --only-binary=:all: \
             --target "${STAGE}/runtime/python/Lib/site-packages" \
             pip fastapi uvicorn python-multipart numpy \
-            opencv-python-headless Pillow pydicom scipy torch torchvision
+            opencv-python-headless Pillow pydicom scipy torch torchvision scikit-image
 
           # ---- free runner disk before zipping ----
           rm -rf node_modules .next
