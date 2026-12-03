@@ -157,7 +157,10 @@ def analyze(arr01: np.ndarray) -> dict:
 
     dt_ms = (time.time() - t0) * 1000
     report = _build_report(findings, dt_ms)
+    from .common import arr_to_png_b64
+    preview_png = arr_to_png_b64(np.clip(arr01 * 255.0, 0, 255).astype(np.uint8))
     return {
+        "preview_image": preview_png,
         "engine": ENGINE_ID,
         "model_file": "cxr_densenet18.ts",
         "elapsed_ms": round(dt_ms),

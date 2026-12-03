@@ -967,11 +967,11 @@ function LungConsole({ run }: { run: EngineRunState }) {
           )}
         </div>
         <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-[#1f2d3e] bg-black">
-          {run.inputPreview ? (
+          {(res && (res as any).preview_image) || run.inputPreview ? (
             <img
-              src={run.inputPreview}
+              src={(res && (res as any).preview_image) || run.inputPreview!}
               alt="Chest radiograph analysed by DenseNet-18"
-              className="max-h-[min(56vh,560px)] w-auto max-w-full object-contain"
+              className="max-h-[min(65vh,700px)] w-auto max-w-full object-contain"
             />
           ) : run.running ? (
             <div className="flex h-52 items-center gap-2.5 text-[12px] text-[#7dd3fc]" role="status">
