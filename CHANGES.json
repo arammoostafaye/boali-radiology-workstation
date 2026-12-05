@@ -19,6 +19,7 @@
     "tools/install_vtk.bat",
     "tools/install_vtk_fast.bat",
     "tools/install_vtk_to_app.bat",
-    "tools/boali_update.py"
+    "tools/boali_update.py",
+    "tools/train_mammo_multimodal.py"
   ]
 }
