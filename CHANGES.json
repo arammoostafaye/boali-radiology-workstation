@@ -1,8 +1,9 @@
 {
-  "version": "v1.5.14",
+  "version": "v1.5.15",
   "files": [
     "mini-services/boali-engine/engines/_bone_phase.py",
     "mini-services/boali-engine/engines/bone.py",
+    "mini-services/boali-engine/engines/ct3d_gold.py",
     "mini-services/boali-engine/engines/fracture.py",
     "mini-services/boali-engine/engines/chest18.py",
     "src/lib/medal/bridge.ts",

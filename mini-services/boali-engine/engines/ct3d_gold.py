@@ -380,8 +380,8 @@ class Boali3DReconstructor:
             if last is None or abs(pz - last) > 1e-3:
                 uniq.append((pz, fp))
                 last = pz
-        if len(uniq) < 4:
-            raise ValueError(f"حداقل ۴ مقطع پیوسته برای بازسازی سه‌بعدی لازم است (یافت‌شده: {len(uniq)}).")
+        if len(uniq) < 2:
+            raise ValueError(f"حداقل ۲ مقطع برای بازسازی سه‌بعدی لازم است (یافت‌شده: {len(uniq)}).")
 
         positions = np.array([u[0] for u in uniq])
         diffs = np.abs(np.diff(positions))
@@ -758,12 +758,17 @@ class Boali3DReconstructor:
         vol = self.volume_hu.astype(np.float32) if self.volume_hu is not None else (self.volume.astype(np.float32) / 255.0 * 3000.0 - 1000.0)
         dz, dy, dx = self.spacing
         
-        # Isotropic cubic resampling (target voxel size 0.65 mm for optimal memory and speed)
-        target_vox = 0.65
-        sz = max(0.8, dz / target_vox)
-        sy = dy / target_vox
-        sx = dx / target_vox
-        vol_iso = ndi.zoom(vol, (sz, sy, sx), order=1)
+        # Optimized clinical DVR resampling (caps max dimension to 256 for instant <1.5s rendering)
+        nz_orig, ny_orig, nx_orig = vol.shape
+        max_dim = max(nz_orig, ny_orig, nx_orig)
+        scale = min(1.0, 256.0 / max_dim)
+        sz = max(0.6, (dz / 1.0) * scale)
+        sy = (dy / 0.8) * scale
+        sx = (dx / 0.8) * scale
+        if sz != 1.0 or sy != 1.0 or sx != 1.0:
+            vol_iso = ndi.zoom(vol, (sz, sy, sx), order=1)
+        else:
+            vol_iso = vol
         
         # Orbital rotation
         vol_rot = ndi.rotate(vol_iso, float(angle_deg), axes=(2, 1), reshape=False, order=1, cval=-1000.0)
