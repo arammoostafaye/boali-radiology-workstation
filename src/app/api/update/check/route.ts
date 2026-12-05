@@ -89,8 +89,39 @@ export async function GET() {
     }
 
     const assets = rel.assets ?? [];
-    const manifestAsset = assets.find((a) => a.name === "manifest.json");
     const zipAsset = assets.find((a) => a.name.endsWith(".zip"));
+
+    // Fast-path: Check CHANGES.json directly from repository raw to avoid freezing
+    try {
+      const changesUrl = `https://raw.githubusercontent.com/${REPO}/main/CHANGES.json`;
+      const cRes = await fetch(changesUrl, { cache: "no-store", signal: AbortSignal.timeout(6000) });
+      if (cRes.ok) {
+        const changesData = await cRes.json();
+        const changedList: string[] = changesData.files ?? [];
+        return NextResponse.json(
+          {
+            current,
+            latest: changesData.version || latest,
+            upToDate: current === (changesData.version || latest),
+            changed: changedList.length,
+            missing: 0,
+            changedBytes: 50000,
+            changedPaths: changedList,
+            totalFiles: changedList.length,
+            zipSize: zipAsset?.size ?? 0,
+            releaseUrl: rel.html_url ?? null,
+            publishedAt: rel.published_at ?? null,
+            notesPreview: (rel.body ?? "").slice(0, 600),
+            fastMode: true,
+          },
+          { headers: { "Cache-Control": "no-store" } }
+        );
+      }
+    } catch {
+      // Fallback to release assets manifest
+    }
+
+    const manifestAsset = assets.find((a) => a.name === "manifest.json");
     if (!manifestAsset || !zipAsset) {
       return NextResponse.json(
         {
