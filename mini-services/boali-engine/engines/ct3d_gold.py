@@ -472,8 +472,8 @@ class Boali3DReconstructor:
         sp1 = grid1["spacing"]
         del vol0  # آزادسازی فوری حافظه RAM
 
-        # ماسک درشت -> شبکه‌ی ریز، با حاشیه بهینه جهت حفظ کامل کورتکس استخوانی
-        kd = _ndi.binary_dilation(keep[lo[0]:hi[0] + 1, lo[1]:hi[1] + 1, lo[2]:hi[2] + 1], iterations=4)
+        # ماسک کورتکس استخوان با حاشیه بازتر برای جلوگیری از قطع شدن استخوان‌ها و ایجاد لبه‌های بریده
+        kd = _ndi.binary_dilation(keep[lo[0]:hi[0] + 1, lo[1]:hi[1] + 1, lo[2]:hi[2] + 1], iterations=8)
         del keep
         iz = np.clip(np.round(np.arange(hr.shape[0]) * sp1[0] / sp0[0]).astype(int), 0, kd.shape[0] - 1)
         iy = np.clip(np.arange(hr.shape[1]), 0, kd.shape[1] - 1)
@@ -573,26 +573,29 @@ class Boali3DReconstructor:
         # رنگ و شفافیت: کالیبراسیون استاندارد پکس کوثر با وضوح و تفکیک ماکزیمم مفاصل و حفرات مفصلی
         # با تفکیک دقیق کورتکس استخوان از بافت‌های نرم و گچ خارجی (Splint & Soft Tissue Cavity Isolation)
         color_func = vtk.vtkColorTransferFunction()
-        color_func.AddRGBPoint(0,           0.00, 0.00, 0.00)
-        color_func.AddRGBPoint(s(H - 40),   0.00, 0.00, 0.00)   # برش کامل بافت نرم مفاصل
-        color_func.AddRGBPoint(s(H + 20),   0.85, 0.70, 0.55)   # عاجی طبیعی استخوان ترابکولار و مفاصل
-        color_func.AddRGBPoint(s(H + 140),  0.94, 0.86, 0.76)   # کورتکس استخوان
-        color_func.AddRGBPoint(s(H + 350),  0.98, 0.94, 0.88)   # کورتکس متراکم استخوان‌های تارس و مچ
-        color_func.AddRGBPoint(4095,        1.00, 0.98, 0.95)   # های‌لایت کلسیمی با شاین طبیعی
+        # Sharp bone threshold cutoff (HU: 150 to 1200)
+        # Deep warm bone tone matching hospital workstation standard
+        color_func.AddRGBPoint(0,              0.00, 0.00, 0.00)
+        color_func.AddRGBPoint(s(120),         0.00, 0.00, 0.00)   # Clean cutoff for soft tissue & joint fluid
+        color_func.AddRGBPoint(s(180),         0.78, 0.55, 0.35)   # Warm trabecular bone
+        color_func.AddRGBPoint(s(320),         0.92, 0.82, 0.68)   # Cortical bone surface
+        color_func.AddRGBPoint(s(600),         0.98, 0.92, 0.82)   # Dense bone & facet joints
+        color_func.AddRGBPoint(s(1200),        1.00, 0.98, 0.95)   # Dense cortex highlights
+        color_func.AddRGBPoint(4095,           1.00, 1.00, 1.00)
 
         opacity_func = vtk.vtkPiecewiseFunction()
-        opacity_func.AddPoint(0,            0.00)
-        opacity_func.AddPoint(s(H - 40),    0.00)   # حذف کامل ماتی بین مفاصل
-        opacity_func.AddPoint(s(H + 20),    0.25)   # شفافیت تفکیک مفصل
-        opacity_func.AddPoint(s(H + 100),   0.65)   # استحکام کورتکس
-        opacity_func.AddPoint(s(H + 250),   0.90)   # تراکم استخوانی
-        opacity_func.AddPoint(4095,         0.98)
+        opacity_func.AddPoint(0,               0.00)
+        opacity_func.AddPoint(s(130),          0.00)   # Total zero opacity for soft tissue/fat
+        opacity_func.AddPoint(s(180),          0.15)   # Semi-transparent cancellous core
+        opacity_func.AddPoint(s(280),          0.65)   # Solid bone surface
+        opacity_func.AddPoint(s(500),          0.92)   # Dense cortical bone
+        opacity_func.AddPoint(4095,            0.98)
 
-        # مدولاسیون گرادیان جهت تیز و تیغ‌مانند شدن سطوح و فضاهای مفصلی (Joint Articular Space Sharpness)
+        # Gradient opacity gives razor-sharp bone contours and prevents blurry haze
         grad_func = vtk.vtkPiecewiseFunction()
-        grad_func.AddPoint(0,   0.40)   # کاهش ماتی در شیب صفر جهت پاکسازی حفره‌های مفصلی
-        grad_func.AddPoint(50,  0.65)
-        grad_func.AddPoint(150, 1.00)   # وضوح ۱۰۰٪ در مرزهای کورتیکال
+        grad_func.AddPoint(0,                  0.10)   # Suppress homogeneous soft tissue
+        grad_func.AddPoint(30,                 0.50)
+        grad_func.AddPoint(100,                1.00)   # Crisp cortical bone boundaries
 
         prop = vtk.vtkVolumeProperty()
         prop.SetColor(color_func)
@@ -601,13 +604,12 @@ class Boali3DReconstructor:
         prop.SetScalarOpacityUnitDistance(max(min(dx, dy), 0.2))
         prop.ShadeOn()
         prop.SetInterpolationTypeToLinear()
-        # تنظیمات سایه‌پردازی استخوان با کنتراست عمیق مفاصل
-        prop.SetAmbient(0.30)
-        prop.SetDiffuse(0.72)
-        prop.SetSpecular(0.45)
-        prop.SetSpecularPower(45.0)
-
-        volume_actor = vtk.vtkVolume()
+        # High-contrast clinical shading parameters
+        prop.SetAmbient(0.25)
+        prop.SetDiffuse(0.75)
+        prop.SetSpecular(0.40)
+        prop.SetSpecularPower(35.0)
+volume_actor = vtk.vtkVolume()
         volume_actor.SetMapper(mapper)
         volume_actor.SetProperty(prop)
 
