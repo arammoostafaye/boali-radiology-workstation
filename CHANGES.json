@@ -17,6 +17,7 @@
     "update.bat",
     "VERSION",
     "tools/install_vtk.bat",
-    "tools/install_vtk_fast.bat"
+    "tools/install_vtk_fast.bat",
+    "tools/install_vtk_to_app.bat"
   ]
 }
