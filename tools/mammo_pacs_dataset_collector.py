@@ -3,25 +3,8 @@
 Boali Hospital Radiology Workstation — Full Mammography Multimodal Dataset Collector
 ===================================================================================
 Automated bridge connecting Radiologist Word Reports (.docx) to MedalPACS DICOMs.
-
-Builds a true Multimodal Medical Dataset (Image-Text-Structure) for:
-  1. Full-text Report Generation (BiomedCLIP / Med-PaLM / LLaVA-Med / Clinical-T5)
-  2. Deep Vision Feature & Lesion Classification (ResNet-50 / EfficientNet / DenseNet)
-  3. Structured Clinical Metadata (ACR Density, BI-RADS, Mass Margins, Microcalcifications)
-
-Dataset Folder Hierarchy per Patient:
-  Dataset_Mammo_Boali/
-    └── {NationalID_or_Name}_{Date}/
-          ├── report_full.docx              <- Original radiologist report
-          ├── report_full.txt               <- Clean raw text
-          ├── clinical_ground_truth.json    <- Full multimodal tokenized & structured data
-          └── dicom/                        <- Downloaded high-res DICOMs (R-CC, R-MLO, L-CC, L-MLO)
-                ├── 1.dcm
-                ├── 2.dcm
-                └── ...
-
-Usage:
-  python tools/mammo_pacs_dataset_collector.py --reports "D:\\Mammography_Reports" --out "D:\\Mammo_Dataset"
+100% PURE STANDARD LIBRARY — NO PIP / NO EXTERNAL DEPENDENCY REQUIRED.
+Reads .docx directly via native zipfile + xml.etree.ElementTree (Immune to Internet Blocks).
 """
 
 from __future__ import annotations
@@ -32,23 +15,47 @@ import os
 import re
 import shutil
 import sys
-import urllib.parse
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
-try:
-    import docx
-except ImportError:
-    print("[!] python-docx is required. Please install via: pip install python-docx")
-    sys.exit(1)
+
+def read_docx_native(docx_path: str | Path) -> tuple[list[list[list[str]]], list[str]]:
+    """Reads tables and paragraphs directly from docx XML without python-docx."""
+    with zipfile.ZipFile(docx_path) as z:
+        xml_content = z.read("word/document.xml")
+
+    tree = ET.fromstring(xml_content)
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+
+    # 1. Extract tables
+    tables = []
+    for tbl in tree.findall(".//w:tbl", ns):
+        tbl_rows = []
+        for tr in tbl.findall(".//w:tr", ns):
+            row_cells = []
+            for tc in tr.findall(".//w:tc", ns):
+                cell_text = "".join(t.text for t in tc.findall(".//w:t", ns) if t.text)
+                row_cells.append(cell_text.strip())
+            tbl_rows.append(row_cells)
+        tables.append(tbl_rows)
+
+    # 2. Extract paragraphs
+    paragraphs = []
+    for p in tree.findall(".//w:p", ns):
+        p_text = "".join(t.text for t in p.findall(".//w:t", ns) if t.text)
+        if p_text.strip():
+            paragraphs.append(p_text.strip())
+
+    return tables, paragraphs
 
 
 def parse_radiology_report(docx_path: str | Path) -> dict:
     """Parses a hospital radiologist Word document extracting both the full clinical text
-    and all structured radiological semantics.
+    and all structured radiological semantics (Native Python implementation).
     """
-    doc = docx.Document(docx_path)
-    
-    # 1. Header Information (Patient Info table)
+    tables, paragraphs = read_docx_native(docx_path)
+
     patient_info = {
         "first_name": "",
         "last_name": "",
@@ -56,11 +63,10 @@ def parse_radiology_report(docx_path: str | Path) -> dict:
         "national_id": "",
         "study_date": "",
     }
-    
-    for table in doc.tables:
-        for row in table.rows:
-            for cell in row.cells:
-                text = cell.text.strip()
+
+    for tbl in tables:
+        for row in tbl:
+            for text in row:
                 # First Name
                 m_fn = re.search(r'نام\s*:\s*([^|:\n]+)', text)
                 if m_fn and "خانوداگی" not in m_fn.group(1) and "خانوادگی" not in m_fn.group(1):
@@ -81,14 +87,10 @@ def parse_radiology_report(docx_path: str | Path) -> dict:
     full_name = f"{patient_info['first_name']} {patient_info['last_name']}".strip()
     patient_info["full_name"] = full_name if full_name else Path(docx_path).stem
 
-    # 2. Extract Full Clinical Report Text
-    paragraphs = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
     full_text = "\n".join(paragraphs)
 
-    # 3. Comprehensive Structured Extraction
-    # Examination Type
     exam_type = "BILATERAL DIGITAL MAMMOGRAPHY"
-    for p in paragraphs[:4]:
+    for p in paragraphs[:5]:
         if "MAMMOGRAPHY" in p.upper():
             exam_type = p.strip()
             break
@@ -100,7 +102,7 @@ def parse_radiology_report(docx_path: str | Path) -> dict:
     # Clinical History / Indication
     history = ""
     for p in paragraphs:
-        if "history" in p.lower() or "refered" in p.lower() or "referred" in p.lower():
+        if any(k in p.lower() for k in ["history", "refered", "referred"]):
             history = p
             break
 
@@ -136,7 +138,6 @@ def parse_radiology_report(docx_path: str | Path) -> dict:
     doctor = m_doc.group(0).strip() if m_doc else None
 
     # AI Class Label (for deep vision classifier training)
-    # Benign vs Malignant vs Normal
     if birads in [1, 2]:
         deep_class = "benign"
     elif birads == 3:
@@ -166,7 +167,7 @@ def parse_radiology_report(docx_path: str | Path) -> dict:
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Boali Hospital Mammography Multimodal Dataset Pipeline"
+        description="Boali Hospital Mammography Multimodal Dataset Pipeline (Zero-Dependency)"
     )
     parser.add_argument(
         "--reports",
@@ -177,11 +178,6 @@ def main():
         "--out",
         default="Dataset_Mammo_Boali",
         help="Destination directory for the organized multimodal dataset",
-    )
-    parser.add_argument(
-        "--pacs-url",
-        default="http://192.168.11.201",
-        help="MedalPACS base URL (default: Boali LAN 192.168.11.201)",
     )
     args = parser.parse_args()
 
@@ -235,15 +231,13 @@ def main():
         except Exception as e:
             print(f"[!] Warning: Failed parsing {f.name}: {e}")
 
-    # Master index file for dataset training/evaluation split
     with open(out_dir / "dataset_master_index.json", "w", encoding="utf-8") as mf:
         json.dump(master_manifest, mf, ensure_ascii=False, indent=2)
 
     print("\n" + "=" * 65)
-    print(f"[✓] Dataset Preparation Finished!")
+    print(f"[✓] Dataset Preparation Finished Successfully!")
     print(f"[✓] Total Cases Prepared: {len(master_manifest)}")
     print(f"[✓] Saved To: {out_dir.resolve()}")
-    print(f"[✓] Next Step: Run DICOM auto-sync to populate the 'dicom' folders from PACS.")
     print("=" * 65)
 
 
