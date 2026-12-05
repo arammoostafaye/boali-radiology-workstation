@@ -846,9 +846,11 @@ class Boali3DReconstructor:
                     self._last_backend = "VTK Ray-Casting Engine"
                     return frame
                 except Exception as e:
-                    self.last_render_error = repr(e)      # قبلاً بی‌صدا نادیده گرفته می‌شد
+                    self.last_render_error = str(e)
+                    self._last_backend = f"VTK Error: {str(e)[:35]}"
+            else:
+                self._last_backend = "VTK Not Installed"
     
-            self._last_backend = "Painter fallback (low quality)"
             return self._render_mesh_painters(angle_deg, preset_key)
     
     def render_cine_frames(self, num_frames=16, preset_key="BONE_TRAUMA", elevation_deg=10.0,
