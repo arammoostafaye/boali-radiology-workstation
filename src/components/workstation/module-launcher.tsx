@@ -392,7 +392,7 @@ export function ModuleLauncher({ onEnterModule, onOpenPacs, onReplayIntro }: Mod
         <div className="mx-auto flex max-w-[1180px] flex-wrap items-center gap-x-4 gap-y-1 text-[10.5px] text-[#5a6e82]">
           <span>© 2026 Boali Hospital · Radiology AI Workstation</span>
           <span className="hidden sm:inline">Research / education use — not a diagnostic device</span>
-          <span className="ml-auto font-mono">v1.5.15 · gold 3D engine v3.2.0 · in-app delta updates · MedalPACS bridge</span>
+          <span className="ml-auto font-mono">v1.5.16 · gold 3D engine v3.2.0 · in-app delta updates · MedalPACS bridge</span>
         </div>
       </footer>
 

@@ -378,6 +378,44 @@ def main():
         log("release assets incomplete: %s" % list(assets))
         return 1
 
+    # ---- Fast direct sync via CHANGES.json (Instant, no 1.2GB zip or 31k manifest) ----
+    changes_url = "https://raw.githubusercontent.com/%s/main/CHANGES.json" % args.repo
+    try:
+        c_raw = http_get(changes_url, timeout=10)
+        c_data = json.loads(c_raw.decode("utf-8"))
+        sync_files = c_data.get("files", [])
+        if sync_files:
+            log("Fast mode: syncing %d files directly from CHANGES.json..." % len(sync_files))
+            write_state(root, phase="downloading", changed=len(sync_files), done=0)
+            applied = 0
+            for idx, rel_path in enumerate(sync_files):
+                write_state(root, phase="downloading", changed=len(sync_files), done=idx, current_file=rel_path)
+                raw_file_url = "https://raw.githubusercontent.com/%s/main/%s" % (args.repo, rel_path)
+                try:
+                    content = http_get(raw_file_url, timeout=15)
+                    local = os.path.join(root, *rel_path.split("/"))
+                    os.makedirs(os.path.dirname(local), exist_ok=True)
+                    with open(local, "wb") as out_f:
+                        out_f.write(content)
+                    applied += 1
+                    log("  [ok] %s" % rel_path)
+                except Exception as fe:
+                    log("  [!] skip %s: %s" % (rel_path, fe))
+            
+            # Adopt the latest tag
+            try:
+                with open(os.path.join(root, LOG_VERSION), "w", encoding="utf-8") as fh:
+                    fh.write(latest)
+            except Exception:
+                pass
+            write_state(root, phase="complete", current=latest, latest=latest, applied=applied)
+            log("Fast update successfully applied %d files!" % applied)
+            if not args.no_restart:
+                restart_services(root)
+            return 0
+    except Exception as e:
+        log("Fast sync bypassed (%s), using release manifest..." % e)
+
     # ---- 3. manifest --------------------------------------------------
     write_state(root, phase="manifest")
     try:
