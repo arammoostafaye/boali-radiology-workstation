@@ -42,21 +42,28 @@ def update_from_github():
     message = data.get("commit", {}).get("message", "").split("\n")[0]
     log(f"Latest commit: {sha} — '{message}'")
 
-    # Read patch / changed files list from GitHub release or commit
-    files = data.get("files", [])
-    if not files:
-        log("No modified files listed in latest commit.")
-        return True
+    # Read CHANGES.json to ensure ALL modified files are reliably pulled
+    changes_url = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/CHANGES.json"
+    files_to_sync = []
+    try:
+        c_req = urllib.request.Request(changes_url, headers={"User-Agent": "Boali-Fast-Updater"})
+        with urllib.request.urlopen(c_req, timeout=10) as c_resp:
+            c_data = json.loads(c_resp.read().decode("utf-8"))
+            files_to_sync = c_data.get("files", [])
+    except Exception:
+        pass
 
-    log(f"Found {len(files)} changed file(s). Downloading updates directly...")
+    if not files_to_sync:
+        for f in data.get("files", []):
+            fn = f.get("filename")
+            if fn and not fn.startswith((".github/", ".git")):
+                files_to_sync.append(fn)
+
+    log(f"Found {len(files_to_sync)} files in CHANGES.json to sync. Downloading updates directly...")
     updated_count = 0
 
-    for f in files:
-        filename = f.get("filename")
-        status = f.get("status")
-        # Only update application files, not GitHub workflows or git internals
-        if filename.startswith(".github/") or filename.startswith(".git"):
-            continue
+    for filename in files_to_sync:
+        status = "modified" 
 
         local_path = os.path.join(ROOT_DIR, *filename.split("/"))
         raw_url = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/{filename}"
