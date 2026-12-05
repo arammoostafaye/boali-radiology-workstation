@@ -439,7 +439,9 @@ class Boali3DReconstructor:
         return self.volume.shape
 
     def _build_from_slices(self, slices, ipp, iop, ps, progress_callback=None, bone_low=150.0, bone_high=300.0):
-        """از مقاطع HU + هندسه‌ی واقعی، حجم متعامد (بدون شیب/برش) می‌سازد؛ فقط استخوان را برای رندر نگه می‌دارد."""
+        """Standard Clinical Orthogonal Volume Reconstruction.
+        Preserves 100% of DICOM anatomical voxels without any destructive artificial masking.
+        """
         import scipy.ndimage as _ndi
         g = _bg.make_geometry(ipp, iop, ps)
         self.geom = g
@@ -448,70 +450,173 @@ class Boali3DReconstructor:
         N, H, W = slices.shape
 
         if progress_callback:
-            progress_callback(38, "بازسازی هندسی متعامد (اصلاح شیب گانتری %.2f°)..." % g["tilt_deg"])
-        grid0 = _bg.make_grid(g, H, W)                      # شبکه‌ی درشت با dz واقعی
-        vol0 = _bg.resample(slices, g, grid0, order=1)
-        sp0 = grid0["spacing"]
+            progress_callback(35, "بازسازی استاندارد بالینی متعامد...")
+        
+        # Grid matching true scanner geometry
+        dz_out = max(0.75, min(self.render_dz, g["dz_perp"]))
+        grid0 = _bg.make_grid(g, H, W, dz_out=dz_out)
+        
+        # Orthogonal resample in clinical LPS frame
+        vol = _bg.resample(slices, g, grid0, order=1)
+        sp = grid0["spacing"]
 
-        keep = _bm._select_bone(vol0, bone_low, bone_high, sp0, 80.0, True, True)
-        if not keep.any():
-            keep = vol0 > 80.0
-        if not keep.any():
-            keep = np.ones_like(vol0, dtype=bool)
-
-        idx = np.where(keep)
-        m = [int(np.ceil(5.0 / s)) for s in sp0]
-        lo = [max(int(i.min()) - mm, 0) for i, mm in zip(idx, m)]
-        hi = [min(int(i.max()) + mm, n - 1) for i, mm, n in zip(idx, m, vol0.shape)]
-
-        if progress_callback:
-            progress_callback(42, "نمونه‌برداری دقیق از محدوده استخوانی...")
-        dz_out = max(0.85, min(self.render_dz, g["dz_perp"]))
-        grid1 = _bg.sub_grid(grid0, lo, hi, dz_out)
-        hr = _bg.resample(slices, g, grid1, order=1)
-        sp1 = grid1["spacing"]
-        del vol0  # آزادسازی فوری حافظه RAM
-
-        # ماسک کورتکس استخوان با حاشیه بازتر برای جلوگیری از قطع شدن استخوان‌ها و ایجاد لبه‌های بریده
-        kd = _ndi.binary_dilation(keep[lo[0]:hi[0] + 1, lo[1]:hi[1] + 1, lo[2]:hi[2] + 1], iterations=8)
-        del keep
-        iz = np.clip(np.round(np.arange(hr.shape[0]) * sp1[0] / sp0[0]).astype(int), 0, kd.shape[0] - 1)
-        iy = np.clip(np.arange(hr.shape[1]), 0, kd.shape[1] - 1)
-        ix = np.clip(np.arange(hr.shape[2]), 0, kd.shape[2] - 1)
-        kd_full = kd[iz][:, iy][:, :, ix]
-        del kd
-        hr_masked = np.where(kd_full, hr, -1000.0).astype(np.float32)
-        del hr
-        self.volume_hu = np.clip(hr_masked, -1024, 3071).astype(np.int16)   # برای مش (بدون هموارسازی)
-
-        if self.render_smooth_mm > 0:                      # نویز کرنل تیز SD65 باعث لکه در سایه‌زنی می‌شود
-            sg = [self.render_smooth_mm / s for s in sp1]
-            sm = _ndi.gaussian_filter(hr_masked, sg)
-            hr_masked = np.where(kd_full, sm, -1000.0)
-            del sm
-        del kd_full
-        self.volume_render16 = np.clip(hr_masked + 1024.0, 0, 4095).astype(np.uint16)
-        del hr_masked
+        self.volume_hu = np.clip(vol, -1024, 3071).astype(np.int16)
+        self.volume_render16 = np.clip(vol + 1024.0, 0, 4095).astype(np.uint16)
         self.volume = ((np.clip(self.volume_hu, -1000, 2000).astype(np.float32) + 1000.0) / 3000.0 * 255.0).astype(np.uint8)
         self.volume_iso = self.volume
-        self.spacing = (float(sp1[0]), float(sp1[1]), float(sp1[2]))
+        self.spacing = (float(sp[0]), float(sp[1]), float(sp[2]))
 
-        # در مختصات استاندارد بالینی LPS، محور Z همیشه به سمت سر (+Z) و محور Y خلفی (+Y) است
-        self.view_up_vtk = (0.0, 0.0, 1.0)
-        self.anterior_vtk = (0.0, -1.0, 0.0)
-        self._invalidate_cache()
         if progress_callback:
-            progress_callback(48, f"حجم آماده: {self.volume.shape}، voxel={sp1[0]:.2f}×{sp1[1]:.2f}×{sp1[2]:.2f} mm")
+            progress_callback(50, "آماده‌سازی حجم سه‌بعدی ارتوپدی...")
+        return self.volume.shape
 
-    def _invalidate_cache(self):
-        """ریست کش خطوط رندر هنگام تغییر حجم تصویر."""
-        self._cached_mesh = {"preset_key": None, "threshold": None, "verts": None, "faces": None}
-        self._vtk_cache = {"preset_key": None, "threshold": None, "renderer": None,
-                           "render_window": None, "w2i": None, "camera": None, "focal_pt": None, "radius": None}
+    def load_series_from_entries(self, entries, slice_thickness=1.25, progress_callback=None, series_uid=None):
+        """بارگذاری مستقیم فایل‌های دایکام از آرایه بایتی به صورت همگام با متد load_series_from_folder."""
+        import tempfile
+        import shutil
+        import os
 
-    # --------------------------------------------------------------------------
-    # پایپ‌لاین رندرینگ مستقیم حجم VTK Direct Volume Rendering (DVR)
-    # --------------------------------------------------------------------------
+        temp_dir = tempfile.mkdtemp(prefix="boali_ct3d_")
+        try:
+            for idx, (data, name) in enumerate(entries):
+                fp = os.path.join(temp_dir, f"{idx:05d}_{os.path.basename(name)}")
+                with open(fp, "wb") as f_out:
+                    f_out.write(data)
+            self.load_series_from_folder(temp_dir, slice_thickness=slice_thickness,
+                                         progress_callback=progress_callback, series_uid=series_uid)
+        finally:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+
+    def load_series_from_folder(self, folder_path, slice_thickness=1.25, progress_callback=None, series_uid=None):
+        """بارگذاری یک سری دایکام (فقط یک SeriesInstanceUID) با HU واقعی و spacing درست."""
+        if not os.path.isdir(folder_path):
+            raise FileNotFoundError(f"پوشه یافت نشد: {folder_path}")
+
+        candidate_files = []
+        for root, _, files in os.walk(folder_path):
+            for f in sorted(files):
+                fl = f.lower()
+                if fl in ["dicomdir", "thumbs.db", "desktop.ini"] or fl.endswith((".xml", ".txt", ".json", ".zip", ".html", ".exe", ".dll", ".log", ".bat")):
+                    continue
+                fp = os.path.join(root, f)
+                if os.path.isfile(fp) and os.path.getsize(fp) > 512:
+                    candidate_files.append(fp)
+        if not candidate_files:
+            raise ValueError(f"هیچ فایل مقطع دایکام یا تصویری در {folder_path} یافت نشد.")
+
+        try:
+            import pydicom
+        except ImportError:
+            raise ImportError("pydicom نصب نیست: pip install pydicom")
+
+        # --- مرحله ۱: فقط هدرها؛ گروه‌بندی بر اساس سری (قبلاً همه‌ی سری‌ها با هم ادغام می‌شدند)
+        groups = {}
+        n_total = len(candidate_files)
+        for idx, fp in enumerate(candidate_files):
+            try:
+                ds = pydicom.dcmread(fp, force=True, stop_before_pixels=True)
+                if not hasattr(ds, "Rows") or not hasattr(ds, "Columns"):
+                    continue
+                itype = [str(t).upper() for t in getattr(ds, "ImageType", [])]
+                if "LOCALIZER" in itype or "SCOUT" in itype:
+                    continue
+                key = (str(getattr(ds, "SeriesInstanceUID", "?")), int(ds.Rows), int(ds.Columns))
+                groups.setdefault(key, []).append((fp, ds))
+            except Exception:
+                continue
+            if progress_callback and idx % 25 == 0:
+                progress_callback(int(idx / n_total * 10), f"خواندن هدر {idx+1} از {n_total}...")
+
+        if groups:
+            self.series_info = [{"uid": k[0], "rows": k[1], "cols": k[2], "slices": len(v),
+                                 "desc": str(getattr(v[0][1], "SeriesDescription", ""))}
+                                for k, v in groups.items()]
+            if series_uid is not None:
+                chosen = [k for k in groups if k[0] == series_uid]
+                if not chosen:
+                    raise ValueError("سری با این UID پیدا نشد.")
+                key = chosen[0]
+            else:
+                key = max(groups, key=lambda k: len(groups[k]))
+            items = groups[key]
+        else:
+            return self._load_plain_images(candidate_files, slice_thickness, progress_callback)
+
+        # --- مرحله ۲: مرتب‌سازی با ImagePositionPatient روی نرمال صفحه (نه SliceLocation/نام فایل)
+        first = items[0][1]
+        iop = [float(v) for v in getattr(first, "ImageOrientationPatient", [1, 0, 0, 0, 1, 0])]
+        normal = np.cross(np.array(iop[:3]), np.array(iop[3:]))
+
+        def pos_of(i, ds):
+            ipp = getattr(ds, "ImagePositionPatient", None)
+            if ipp is not None:
+                return float(np.dot(normal, np.array([float(v) for v in ipp])))
+            return float(getattr(ds, "SliceLocation", getattr(ds, "InstanceNumber", i)))
+
+        keyed = sorted(((pos_of(i, ds), fp) for i, (fp, ds) in enumerate(items)), key=lambda t: t[0])
+        uniq, last = [], None
+        for pz, fp in keyed:                       # حذف مقاطع تکراری
+            if last is None or abs(pz - last) > 1e-3:
+                uniq.append((pz, fp))
+                last = pz
+        if len(uniq) < 2:
+            raise ValueError(f"حداقل ۲ مقطع برای بازسازی سه‌بعدی لازم است (یافت‌شده: {len(uniq)}).")
+
+        positions = np.array([u[0] for u in uniq])
+        diffs = np.abs(np.diff(positions))
+        dz = float(np.median(diffs)) if len(diffs) else float(slice_thickness)
+        if dz <= 1e-3:
+            dz = float(getattr(first, "SliceThickness", slice_thickness))
+        self.metadata["IrregularSpacing"] = bool(diffs.max() > 1.15 * dz)    # برش‌های جاافتاده
+
+        ps = getattr(first, "PixelSpacing", [0.35, 0.35])
+        dy, dx = float(ps[0]), float(ps[1])
+        gantry_tilt = float(getattr(first, "GantryDetectorTilt", 0.0) or 0.0)
+        self.metadata["PatientName"] = str(getattr(first, "PatientName", "بیمار بالینی")).replace("^", " ")
+        self.metadata["StudyDescription"] = str(getattr(first, "StudyDescription", "CT Study"))
+        self.metadata["SliceCount"] = len(uniq)
+
+        # --- مرحله ۳: پیکسل‌ها -> HU واقعی (int16) + موقعیت واقعی هر مقطع (IPP)
+        ds_by_fp = {fp: ds for fp, ds in items}
+        slices, ipps, failed = [], [], 0
+        for i, (pz, fp) in enumerate(uniq):
+            try:
+                ds = pydicom.dcmread(fp, force=True)
+                arr = ds.pixel_array.astype(np.float32)
+                arr = arr * float(getattr(ds, "RescaleSlope", 1.0)) + float(getattr(ds, "RescaleIntercept", 0.0))
+                slices.append(np.clip(arr, -1024, 3071).astype(np.int16))
+                ip = getattr(ds_by_fp[fp], "ImagePositionPatient", None)
+                ipps.append(np.array([float(v) for v in ip]) if ip is not None else None)
+            except Exception:
+                failed += 1
+            if progress_callback and i % 10 == 0:
+                progress_callback(10 + int(i / len(uniq) * 25), f"بارگذاری مقطع {i+1} از {len(uniq)}...")
+        if failed:
+            raise RuntimeError(f"{failed} مقطع خوانده نشد (احتمالاً دایکام فشرده است). نصب کنید: "
+                               "pip install pylibjpeg pylibjpeg-libjpeg pylibjpeg-openjpeg python-gdcm")
+        if any(p is None for p in ipps):
+            ipps = [normal * (k * dz) for k in range(len(slices))]
+        self.last_stack = (np.stack(slices, axis=0), np.array([u[0] for u in uniq]), (dy, dx), iop)
+        self._build_from_slices(np.stack(slices, axis=0), np.array(ipps), iop, (dy, dx), progress_callback)
+        return self.volume.shape
+
+    def _load_plain_images(self, files, slice_thickness, progress_callback):
+        """مسیر پشتیبان برای PNG/JPG (HU واقعی نیست؛ فقط نمایش)."""
+        sl = []
+        for fp in sorted(files):
+            im = cv2.imread(fp, cv2.IMREAD_GRAYSCALE)
+            if im is not None:
+                sl.append(im)
+        if len(sl) < 4:
+            raise ValueError("حداقل ۴ مقطع لازم است.")
+        h, w = sl[0].shape
+        sl = [im if im.shape == (h, w) else cv2.resize(im, (w, h)) for im in sl]
+        hu = (np.stack(sl).astype(np.float32) / 255.0 * 3000.0 - 1000.0).astype(np.int16)
+        self.metadata["SliceCount"] = len(sl)
+        ipp = np.array([[0.0, 0.0, k * float(slice_thickness)] for k in range(len(sl))])
+        self._build_from_slices(hu, ipp, [1, 0, 0, 0, 1, 0], (0.35, 0.35), progress_callback)
+        return self.volume.shape
+
     def _prepare_vtk_pipeline(self, preset_key, threshold=None):
         """DVR با داده‌ی 16 بیتی (HU+1024)، تابع انتقال بر پایه‌ی HU واقعی و سایه‌زنی مشابه PACS."""
         preset = PRESETS.get(preset_key, PRESETS["BONE_TRAUMA"])
