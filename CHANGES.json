@@ -15,6 +15,7 @@
     "tools/mammo_pacs_sync.py",
     "tools/fast_update.py",
     "update.bat",
-    "VERSION"
+    "VERSION",
+    "tools/install_vtk.bat"
   ]
 }
