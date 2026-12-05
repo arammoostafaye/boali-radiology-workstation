@@ -21,7 +21,6 @@ Usage:
 from __future__ import annotations
 
 import json
-import resource
 import sys
 import time
 
@@ -32,6 +31,7 @@ SIZE = 1024
 
 def _peak_rss_mb() -> float:
     try:
+        import resource
         ru = resource.getrusage(resource.RUSAGE_SELF)
         return ru.ru_maxrss / 1024.0 if sys.platform != "win32" else 0.0
     except Exception:

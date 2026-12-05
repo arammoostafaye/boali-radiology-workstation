@@ -1,15 +1,19 @@
 {
-  "version": "v1.5.13",
+  "version": "v1.5.14",
   "files": [
+    "mini-services/boali-engine/engines/_bone_phase.py",
     "mini-services/boali-engine/engines/bone.py",
     "mini-services/boali-engine/engines/fracture.py",
     "mini-services/boali-engine/engines/chest18.py",
+    "src/lib/medal/bridge.ts",
     "src/components/workstation/module-workspace.tsx",
     "src/components/workstation/module-launcher.tsx",
+    "src/app/api/update/check/route.ts",
     "tools/mammo_pacs_dataset_collector.py",
     "tools/farsi_latin_matcher.py",
     "tools/mammo_pacs_sync.py",
     "tools/fast_update.py",
+    "update.bat",
     "VERSION"
   ]
 }

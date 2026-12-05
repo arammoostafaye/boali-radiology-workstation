@@ -619,12 +619,7 @@ export function parseStudyPage(
     }
   }
   if (series.length === 0) {
-    series.push(
-      { key: "1", count: 1 },
-      { key: "2", count: 1 },
-      { key: "3", count: 1 },
-      { key: "4", count: 1 }
-    );
+    series.push({ key: "1", count: 1 });
   }
 
   return {
