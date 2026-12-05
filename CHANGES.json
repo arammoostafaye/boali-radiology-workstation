@@ -16,6 +16,7 @@
     "tools/fast_update.py",
     "update.bat",
     "VERSION",
-    "tools/install_vtk.bat"
+    "tools/install_vtk.bat",
+    "tools/install_vtk_fast.bat"
   ]
 }
